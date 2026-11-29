@@ -163,6 +163,23 @@ def ready(api):
                               (ARM_PAIRING.parent/"guest-arm64-overlay.qcow2").is_file())
 
 
+def require_emulator_acceleration():
+    """Fail before the long boot poll when Windows cannot run an x86 AVD."""
+    try:
+        check = invoke([SDK / "emulator/emulator.exe", "-accel-check"], 15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("无法检查 Android 模拟器硬件加速，请检查 SDK 模拟器组件") from exc
+    if check.returncode:
+        detail = output(check).splitlines()
+        reason = next((line.strip() for line in detail
+                       if line.strip().lower() not in {"", "accel", "accel:", str(check.returncode)}),
+                      "加速检查失败")
+        raise RuntimeError(
+            "Android 模拟器硬件加速不可用；请启用 Windows Hypervisor Platform 并重启电脑。"
+            f"加速检查：{reason}"
+        )
+
+
 class Device:
     def __init__(self, *, allow_existing=True):
         self.allow_existing=allow_existing
@@ -210,6 +227,7 @@ class Device:
                 raise ValueError("验证环境正在使用，请退出其他工作台后复测")
             self.serial,self.api=serial,api
             self.stop()
+        require_emulator_acceleration()
         progress(f"正在冷启动 Android {api-20 if api>=34 else 11} 专用模拟器")
         # The detached emulator can inherit Windows pipe handles. Waiting for pipe EOF
         # would block until the emulator exits even though PowerShell already returned.
