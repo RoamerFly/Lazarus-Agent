@@ -39,6 +39,12 @@ def rule_diagnosis(evidence, action, status):
 
 
 def advise(evidence, allowed, fallback, inspect_apk=None, lookup_library=None):
+    # A default installer rejection already identifies the supported local
+    # repair. Do not spend model calls asking whether that same rule applies.
+    if (fallback == "try-installation-floor-repair" and
+            fallback in allowed and
+            evidence.get("E5_install") == "INSTALL_FAILED_DEPRECATED_SDK_VERSION"):
+        return rule_diagnosis(evidence, fallback, "deterministic-install-gate")
     config = get_config()
     if not config["enabled"]:
         return rule_diagnosis(evidence, fallback, "not-configured")

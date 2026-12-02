@@ -17,12 +17,13 @@ import time
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.verify_exe_agent_stub import (ADB, EXE, EXE_SHA256, ROOT,
+from tools.verify_exe_agent_stub import (ADB, EXE, ROOT,
                                          free_port, request, sha, stop_owned_emulator)
 
 SOURCE = ROOT / "old_apk/Sensor-Readout-2.4.apk"
 SOURCE_SHA = "75b6eef24b1a236ca597396158d1e1089dc3879e65720c9d4703062639b80ed7"
-DEFAULT_OUT = ROOT / "build/f01-v0631-sensor-persistence-flash"
+EXE_SHA256 = "03427d5092d1168ec1917dba31ff6183a5b52870c7859762f25b8c687c385082"
+DEFAULT_OUT = ROOT / "build/f01-v0632-sensor-persistence-flash"
 PROMPT = ("Sensor Readout 里，我打开传感器详情后，退出应用再次打开会回到列表。"
           "请记住上次查看的传感器，冷启动时直接回到同一详情；如果该传感器已不存在则留在列表。"
           "其他传感器查看功能保持可用。")
@@ -173,6 +174,8 @@ def main():
         receipt["offline_version"] = version["number"]
         if receipt["offline_sha256"] != version["sha256"]:
             raise RuntimeError("Offline source/version hash mismatch")
+        if FlashRelay.calls:
+            raise RuntimeError("Deterministic install repair unexpectedly spent Flash calls")
         print("offline_base:", receipt["offline_sha256"], flush=True)
         body = {"kind": "issue", "text": PROMPT, "use_configured_model": True,
                 "version": version["number"], "targets": [36], "task": {"steps": STEPS}}
