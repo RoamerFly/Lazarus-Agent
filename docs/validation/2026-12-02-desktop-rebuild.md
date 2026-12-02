@@ -13,3 +13,5 @@
 原始本机回执在 `build/f01-exe-selftest-2026-12-02.json`、`build/f01-portable-verification-2026-12-02.json` 与 `build/f01-pytest-2026-12-02.xml`；候选压缩包收录这些回执。`--self-test` 不启动桌面窗口，未触发先前的 ONNX 弹窗。便携验证模拟了剔除开发环境变量的运行，仍需在另一台真正空环境 Windows 电脑复核；它也不证明目标 ARM64 手机的运行结果。
 
 当前 EXE 是本地候选，旧安装器与 11 月演示视频不能作为该版本的同版证据。用户同意稍后连接真机；本次先保留 API 36 x86_64 模拟器的 [Sensor Readout 复测](2026-12-02-sensor-flash-vision-loop.md) 与 [同源失败试验](2026-12-02-matched-feedback-v3.md)，不把后者算作修复成功。
+
+主机重启后，便携模拟器加速检查通过；同一 Sensor Readout 候选又独立完成一次安装、启动和截图验收，见[重启后模拟器复测](2026-12-02-sensor-emulator-reboot-repeat.md)。这是对现成候选的设备复测，并非当前 EXE 界面全流程回放。
