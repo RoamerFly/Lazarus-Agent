@@ -125,12 +125,28 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(methods["methods"][0]["end_line"], 5)
         self.assertNotIn("content", methods)
         self.assertIn("list_methods", {row["function"]["name"] for row in tool_definitions(False)})
+        first_page = self.ws.read_text(first, 1, 3)
+        self.assertEqual([row["signature"] for row in first_page["method_index"]],
+                         ["onCreate()V", "onTick()V"])
+        self.assertEqual(first_page["method_context"][0]["signature"], "onCreate()V")
+        second_page = self.ws.read_text(first, 6, 3)
+        self.assertEqual(second_page["method_context"][0]["signature"], "onTick()V")
+        self.assertNotIn("method_index", second_page)
         with self.assertRaises(ValueError):
             self.ws.search_text("samplerate", path="../secret.smali")
         (self.root / "private").mkdir()
         (self.root / "private" / "secret.txt").write_text("samplerate", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.ws.search_text("samplerate", path="private")
+
+    def test_malformed_smali_remains_readable_for_repair(self):
+        path = "smali/example/Broken.smali"
+        self.ws.create_text_file(path, ".method public broken()V\n    return-void\n")
+        result = self.ws.read_text(path)
+        self.assertIn("return-void", result["content"])
+        self.assertNotIn("method_index", result)
+        with self.assertRaisesRegex(ValueError, "smali 方法边界"):
+            self.ws.list_methods(path)
 
     def test_method_outline_surfaces_bounded_calls_for_navigation(self):
         path = "smali/example/Screen.smali"
@@ -489,6 +505,44 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("@string/status", summary)
         self.assertNotIn("x" * 1000, summary)
         self.assertLessEqual(len(summary), 5000)
+
+    def test_compaction_keeps_smali_method_navigation(self):
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "fix"}]
+        for number in range(3):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": "read_text", "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": "old result"}])
+        trace = [{"tool": "read_text", "arguments": {"path": "smali/example/Screen.smali", "start_line": 1},
+                  "ok": True, "result": {"sha256": "a" * 64,
+                                           "method_context": [{"signature": "onCreate()V"}],
+                                           "method_index": [{"signature": "onCreate()V"},
+                                                            {"signature": "onListItemClick(I)V"}]}}]
+        _compact_history(messages, trace)
+        summary = messages[2]["content"]
+        self.assertIn("所在方法 onCreate()V", summary)
+        self.assertIn("类方法 onCreate()V, onListItemClick(I)V", summary)
+        self.assertLessEqual(len(summary), 5000)
+
+    def test_compaction_keeps_one_full_method_for_an_imminent_edit(self):
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "change behavior"}]
+        body = ".method public onCreate()V\n" + "    nop\n" * 500 + ".end method"
+        method_result = {"path": "smali/example/Screen.smali", "sha256": "a" * 64,
+                         "signature": "onCreate()V", "content": body}
+        full = json.dumps({"ok": True, "result": method_result}, ensure_ascii=False)
+        for number, name in enumerate(("list_methods", "read_method", "read_text", "read_text", "search_text")):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": name,
+                                                                  "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number),
+                              "content": full if name == "read_method" else "short result"}])
+        trace = [{"tool": "read_method", "arguments": {"path": "smali/example/Screen.smali",
+                                                       "method": "onCreate"},
+                  "ok": True, "result": method_result}]
+        _compact_history(messages, trace)
+        self.assertIn(full, [row.get("content") for row in messages if row["role"] == "tool"])
+        self.assertEqual([row["tool_calls"][0]["function"]["name"] for row in messages
+                          if row["role"] == "assistant"],
+                         ["read_method", "read_text", "search_text"])
 
     def test_nonthinking_navigation_gets_one_budget_hint_per_threshold(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",

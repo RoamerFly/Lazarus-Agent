@@ -86,8 +86,30 @@ class Workspace:
         lines = text.splitlines()
         selected = lines[start_line-1:start_line-1+line_count]
         content = "\n".join(f"{start_line+i}: {line}" for i,line in enumerate(selected))
-        return {"path": path, "sha256": sha, "total_lines": len(lines),
-                "content": content[:16000], "truncated": len(content)>16000}
+        result = {"path": path, "sha256": sha, "total_lines": len(lines),
+                  "content": content[:16000], "truncated": len(content)>16000}
+        if path.endswith(".smali"):
+            try:
+                methods = self._smali_methods(text)
+            except ValueError:
+                # A malformed source still needs to be readable for repair.
+                methods = []
+            if methods:
+                end_line = min(len(lines), start_line + line_count - 1)
+                result["method_context"] = [
+                    {"signature": row["signature"], "start_line": row["start_line"],
+                     "end_line": row["end_line"]}
+                    for row in methods if row["start_line"] <= end_line and row["end_line"] >= start_line
+                ][:8]
+                if start_line == 1:
+                    # The first page is usually read for class orientation.
+                    result["method_index"] = [
+                        {"signature": row["signature"], "start_line": row["start_line"],
+                         "end_line": row["end_line"], "calls": row.get("calls", [])[:3]}
+                        for row in methods[:24]
+                    ]
+                    result["method_index_next_offset"] = 24 if len(methods) > 24 else None
+        return result
 
     def search_text(self, query, pattern="*", offset=0, path=None):
         self._query(pattern, offset)
@@ -133,12 +155,9 @@ class Workspace:
                         return {"hits": hits[offset:offset+30], "next_offset": offset+30, "scan_limited": False}
         return {"hits": hits[offset:offset+30], "next_offset": None, "scan_limited": scanned>12000}
 
-    def list_methods(self, path, offset=0):
-        """Return a bounded smali method outline before reading large bodies."""
-        self._query("*", offset)
-        if not isinstance(path, str) or not path.endswith(".smali") or not self.editable(path):
-            raise ValueError("请提供 APK 工作区内的 smali 文件路径")
-        _, text = self._text(path)
+    @staticmethod
+    def _smali_methods(text):
+        """Parse method boundaries and short call hints from one smali class."""
         methods = []
         current = None
         invoked = set()
@@ -168,6 +187,15 @@ class Workspace:
                             current.setdefault("calls", []).append(symbol)
         if current is not None:
             raise ValueError("smali 方法边界无效")
+        return methods
+
+    def list_methods(self, path, offset=0):
+        """Return a bounded smali method outline before reading large bodies."""
+        self._query("*", offset)
+        if not isinstance(path, str) or not path.endswith(".smali") or not self.editable(path):
+            raise ValueError("请提供 APK 工作区内的 smali 文件路径")
+        _, text = self._text(path)
+        methods = self._smali_methods(text)
         return {"path": path, "total": len(methods), "methods": methods[offset:offset+80],
                 "next_offset": offset+80 if len(methods) > offset+80 else None}
 

@@ -22,7 +22,8 @@ MAX_CALLS = 72
 MAX_BUILDS = 4
 MAX_MODEL_TOKENS = 250_000
 MAX_FOCUSED_MODEL_TOKENS = 60_000
-METHOD_CONTEXT_COMPACT_CHARS = 36_000
+METHOD_CONTEXT_COMPACT_CHARS = 24_000
+METHOD_CYCLE_RETENTION_CHARS = 16_000
 
 
 def _model_token_limit():
@@ -52,7 +53,7 @@ def tool_definitions(device_available, web_available=False, vision_available=Fal
         _tool("list_files", "按 glob 列出 APK 工作区文件，每页 80 个", {"pattern": STRING, "offset": INTEGER}, []),
         _tool("search_text", "在代码和资源中搜索字面文本；path 可选单文件或目录；smali 结果附所属方法；每页 30 个结果",
               {"query": STRING, "pattern": STRING, "offset": INTEGER, "path": STRING}, ["query"]),
-        _tool("read_text", "读取代码或资源及 SHA-256，可分段读取",
+        _tool("read_text", "读取代码或资源及 SHA-256，可分段读取；smali 结果附当前片段所属方法，类首段附短方法索引",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
                "line_count": {"type":"integer","minimum":1,"maximum":180}}, ["path"]),
         _tool("list_methods", "列出一个 smali 类的方法签名、行号和最多 6 个调用名摘要；调用摘要仅供定位，修改前用 read_method 读取完整方法；每页 80 个",
@@ -100,7 +101,7 @@ PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，
 通过文件列表、全文搜索、分段读取理解 APK 的 manifest、资源、smali 和 assets，再选择修改。
 需求没有预设类别。可以设计并实现当前需求需要的代码和资源改动，不局限于已有功能示例。
 先理解相关代码路径及调用关系，准确修改，不要用无关的外观改动替代用户要求的行为。
-局部需求优先按文件搜索和 list_methods、read_method 定位，不必通读整个类或重复搜索已知文件。获得足够证据后尽快修改并构建来验证假设。
+局部需求优先按文件搜索和 list_methods、read_method 定位。read_text 的 smali 方法索引和片段所属方法可用于跳转；不要通读整个类或重复搜索已知文件。获得足够证据后尽快修改并构建来验证假设。
 用户给出 Java 异常栈中的类名、方法和行号时，优先核对预定位代码或用 read_stack_frame 查看，不要重复全文检索。
 如果已恢复草稿且异常栈定位到当前代码，先处理直接导致崩溃的调用，尽快构建并测试；其他问题根据新测试再改，避免反复搜索已定位的类。
 replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显示用的行号前缀。
@@ -465,9 +466,8 @@ def _loop(session, messages, definitions, config, progress):
         allowed = {tool["function"]["name"] for tool in offered}
         if not focused and messages[0]["content"] == FOCUSED_PROMPT:
             messages[0]["content"] = PROMPT
-        # A few large smali reads can exhaust the aggregate model budget before
-        # the first edit. Keep recent complete tool cycles, with older locations
-        # available in the compact trace summary for targeted rereading.
+        # Keep a bounded full method cycle for an imminent edit; compact older
+        # exploration so the same tool results are not billed every round.
         reading_methods = (session.build_count == 0 and
                            (session._workspace is None or session._workspace.revision == 0) and
                            any(row.get("tool") == "read_method" and row.get("ok")
@@ -766,6 +766,13 @@ def _compact_history(messages, trace):
             detail += " #" + str(result.get("signature") or args.get("method") or "")[:140]
         elif tool == "read_text" and item.get("ok"):
             detail += f" @行{args.get('start_line', 1)}，SHA {str(result.get('sha256') or '')[:12]}"
+            if str(args.get("path") or "").endswith(".smali"):
+                spans = [str(row.get("signature")) for row in result.get("method_context") or []]
+                if spans:
+                    detail += "；所在方法 " + ", ".join(spans[:4])[:180]
+                index = [str(row.get("signature")) for row in result.get("method_index") or []]
+                if index:
+                    detail += "；类方法 " + ", ".join(index[:24])[:320]
             # Keep bounded XML structure for navigation after the original tool
             # body is compacted. Exact source still requires a fresh read.
             content = result.get("content") or ""
@@ -787,7 +794,19 @@ def _compact_history(messages, trace):
             prefix.append(item)
         else:
             break
-    messages[:] = prefix + [{"role": "user", "content": summary[-5_000:]}] + messages[positions[-2]:]
+    method_results = {json.dumps({"ok": True, "result": item["result"]}, ensure_ascii=False)
+                      for item in trace if item.get("tool") == "read_method" and item.get("ok")
+                      and isinstance(item.get("result"), dict) and item["result"].get("content")}
+    retained_method_cycle = []
+    for index in range(len(positions) - 3, -1, -1):
+        cycle = messages[positions[index]:positions[index + 1]]
+        if (any(row.get("role") == "tool" and row.get("content") in method_results
+                for row in cycle) and
+                len(json.dumps(cycle, ensure_ascii=False)) <= METHOD_CYCLE_RETENTION_CHARS):
+            retained_method_cycle = cycle
+            break
+    messages[:] = (prefix + [{"role": "user", "content": summary[-5_000:]}]
+                   + retained_method_cycle + messages[positions[-2]:])
 
 
 def _resume_draft(session, path, expected_hash):
