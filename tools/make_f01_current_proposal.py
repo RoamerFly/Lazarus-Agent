@@ -49,7 +49,7 @@ def build(output):
     device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json"
     portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r3.json"
     exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r3.json"
-    test_report = ROOT / "build/f01-pytest-2026-12-02-r3.xml"
+    test_report = ROOT / "build/f01-pytest-2026-12-02-r4.xml"
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
                  portable_receipt, exe_selftest, test_report):
         if not path.is_file():
@@ -80,7 +80,7 @@ def build(output):
             or "list_methods" not in selftest["agent_tools"]):
         raise ValueError("Desktop or portable self-test evidence no longer matches the proposal")
     suites = ET.parse(test_report).getroot().find("testsuite")
-    if suites is None or (int(suites.get("tests", "0")) != 233 or
+    if suites is None or (int(suites.get("tests", "0")) != 236 or
                           any(int(suites.get(key, "0")) for key in ("failures", "errors", "skipped"))):
         raise ValueError("当前单元测试回执与方案不一致")
 
@@ -161,7 +161,7 @@ def build(output):
         ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 719 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
-    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。233 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
+    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。236 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))

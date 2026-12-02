@@ -76,7 +76,7 @@ def build(output_dir):
         "同源试验-v4-Agent.json": ROOT / "build/f01-matched-feedback-v4/agent/receipt.json",
         "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02-r3.json",
         "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02-r3.json",
-        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02-r3.xml",
+        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02-r4.xml",
     }
     for path in evidence.values():
         if not path.is_file():
