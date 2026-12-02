@@ -135,6 +135,7 @@ class Session:
         self.lookup_count = 0
         self.model_calls = 0
         self.model_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        self.model_versions = []
         self.focused_stack = False
         self.scope_expanded = False
         self.focus_start_changes = None
@@ -143,6 +144,9 @@ class Session:
         self.screen_captures = []
 
     def observe_model_usage(self, usage, model, fingerprint):
+        identity = {"model": str(model)[:120], "fingerprint": str(fingerprint)[:120] if fingerprint else None}
+        if model and identity not in self.model_versions and len(self.model_versions) < 4:
+            self.model_versions.append(identity)
         if not isinstance(usage, dict):
             return
         for key in self.model_usage:
@@ -342,7 +346,8 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
             result = {**session.outcome, "model": config["model"], "kind": "agent-patch",
                       "tool_trace": [{"tool": row["tool"], "ok": row["ok"]} for row in session.trace],
                       "source_sha256": expected_hash, "model_calls": session.model_calls,
-                      "model_usage": session.model_usage, "build_count": session.build_count,
+                      "model_usage": session.model_usage, "model_versions": session.model_versions,
+                      "build_count": session.build_count,
                       "resumed_changes": resumed_changes}
             if session.outcome["outcome"] == "candidate":
                 with tempfile.TemporaryDirectory(dir=output.parent, prefix="publish-") as temporary:
@@ -375,7 +380,8 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                 json.dumps({"model": config["model"], "source_sha256": expected_hash,
                             "outcome": session.outcome, "tools": session.replayed_tools + session.trace,
                             "changes": session.changes(), "model_calls": session.model_calls,
-                            "model_usage": session.model_usage, "build_count": session.build_count,
+                            "model_usage": session.model_usage, "model_versions": session.model_versions,
+                            "build_count": session.build_count,
                             "resumed_changes": resumed_changes},
                            ensure_ascii=False, indent=2),
                 encoding="utf-8")
@@ -422,8 +428,10 @@ def _loop(session, messages, definitions, config, progress):
 
     call_ids = set()
     thinking = (urlsplit(config["url"]).hostname == "api.deepseek.com" and
-                config["model"] in {"deepseek-flash", "deepseek-v4-pro"})
+                config["model"] in {"deepseek-flash", "deepseek-v4-pro"} and
+                config.get("reasoning_mode") != "non-thinking")
     options = {"thinking": {"type": "enabled"}, "reasoning_effort": "low"} if thinking else {}
+    budget_hint_level = 0
     for round_number in range(MAX_ROUNDS):
         focused = session.focused_stack and not session.scope_expanded and session.build_count == 0
         offered = ([tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
@@ -441,6 +449,20 @@ def _loop(session, messages, definitions, config, progress):
                              f"剩余 {MAX_ROUNDS-round_number} 轮。请收敛分析，基于证据尝试修改和构建，或说明具体阻碍。"})
         token_limit = (min(MAX_MODEL_TOKENS, MAX_FOCUSED_MODEL_TOKENS)
                        if session.focused_stack and session.build_count == 0 else MAX_MODEL_TOKENS)
+        if (session._workspace is None or session._workspace.revision == 0) and session.build_count == 0 and token_limit:
+            fraction = session.model_usage["total_tokens"] / token_limit
+            next_level = 2 if fraction >= .60 else 1 if fraction >= .35 else 0
+            if next_level > budget_hint_level:
+                seen = list(dict.fromkeys(str((row.get("arguments") or {}).get("path"))
+                                          for row in session.trace if row.get("ok") and
+                                          (row.get("arguments") or {}).get("path")))
+                remaining = max(0, token_limit - session.model_usage["total_tokens"])
+                messages.append({"role": "user", "content":
+                                 f"当前尚未修改或构建，模型预算剩余约 {remaining} tokens。"
+                                 f"已访问文件：{', '.join(seen[-8:])[:800] or '暂无'}。"
+                                 "请停止重复读取相同范围；若已定位相关代码，做最小可验证修改并构建。"
+                                 "若证据不足，只查询明确缺失的方法或文件；确实无法实现则说明阻碍。"})
+                budget_hint_level = next_level
         if session.model_usage["total_tokens"] >= token_limit:
             if _budget_closeout(session, config, progress):
                 return

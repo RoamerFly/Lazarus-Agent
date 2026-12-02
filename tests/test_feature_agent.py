@@ -385,6 +385,36 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(messages[3]["tool_calls"][0]["id"], "10")
         self.assertEqual(messages[-1]["tool_call_id"], "11")
 
+    def test_nonthinking_navigation_gets_one_budget_hint_per_threshold(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        seen = []
+
+        def model(url, payload, key, **kwargs):
+            self.assertNotIn("thinking", payload)
+            seen.append(json.dumps(payload["messages"], ensure_ascii=False))
+            kwargs["observe_usage"]({"prompt_tokens": 70, "completion_tokens": 10,
+                                      "total_tokens": 80}, "deepseek-flash", None)
+            name, args = (("list_files", {"pattern": "res/*"}),
+                          ("search_text", {"query": "button"}),
+                          ("finish", {"outcome": "analysis", "summary": "证据不足"}))[len(seen)-1]
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": name,
+                                                "arguments": json.dumps(args)}}]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch("feature_agent.MAX_MODEL_TOKENS", 200)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "fix an arbitrary app"}],
+                  tool_definitions(False),
+                  {"url": "https://api.deepseek.com", "model": "deepseek-flash",
+                   "key": "", "reasoning_mode": "non-thinking"}, lambda _: None)
+        self.assertNotIn("预算剩余", seen[0])
+        self.assertIn("预算剩余约 120 tokens", seen[1])
+        self.assertIn("预算剩余约 40 tokens", seen[2])
+        self.assertEqual(seen[2].count("预算剩余"), 2)
+        self.assertEqual(session.outcome["outcome"], "analysis")
+
     def test_large_read_cycles_compact_before_model_budget_is_consumed(self):
         from model_feedback import text_context_size
 
@@ -544,6 +574,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["model_calls"], len(responses))
         self.assertEqual(result["model_usage"], {"prompt_tokens": 70,
                                                    "completion_tokens": 21, "total_tokens": 91})
+        self.assertEqual(result["model_versions"], [{"model": "deepseek-flash", "fingerprint": None}])
         self.assertEqual(result["build_count"], 2)
         self.assertFalse(result["tool_trace"][2]["ok"])
         self.assertNotIn("provider-continuation", (self.root/"out/agent-trace.json").read_text(encoding="utf-8"))

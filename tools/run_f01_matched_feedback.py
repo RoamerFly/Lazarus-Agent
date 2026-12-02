@@ -39,8 +39,12 @@ def main():
     parser.add_argument("--mode", choices=("one-build", "agent"), required=True)
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, default=ROOT / "build/f01-matched-feedback")
+    parser.add_argument("--reasoning-mode", choices=("thinking", "non-thinking"), default="thinking")
+    parser.add_argument("--token-cap", type=int, default=TOKEN_CAP)
     parser.add_argument("--dry-run", action="store_true", help="validate inputs without reading key or calling model")
     args = parser.parse_args()
+    if not 10_000 <= args.token_cap <= TOKEN_CAP:
+        raise ValueError("模型 token 限额必须在 10,000 到 60,000 之间")
     if digest(SOURCE) != SOURCE_SHA or digest(SCREEN) != SCREEN_SHA:
         raise ValueError("冻结输入的 SHA-256 不符")
     if not (ROOT / "dist/env/android-sdk/platform-tools/adb.exe").is_file():
@@ -51,7 +55,8 @@ def main():
     if args.dry_run:
         print(json.dumps({"mode": args.mode, "source_sha256": SOURCE_SHA,
                           "screen_sha256": SCREEN_SHA, "model": "deepseek-flash",
-                          "token_cap": TOKEN_CAP, "output": str(trial)}, ensure_ascii=False))
+                          "reasoning_mode": args.reasoning_mode,
+                          "token_cap": args.token_cap, "output": str(trial)}, ensure_ascii=False))
         return
 
     key = args.key_file.read_text(encoding="utf-8-sig").strip()
@@ -80,16 +85,17 @@ def main():
             bench_device.shell(serial, "wm", "density", "480")
             return super().test(artifact, expected_hash, capture_ui=capture_ui)
 
-    feature_agent.MAX_MODEL_TOKENS = TOKEN_CAP
+    feature_agent.MAX_MODEL_TOKENS = args.token_cap
     config = {"url": "https://api.deepseek.com", "model": "deepseek-flash",
-              "key": key, "enabled": True}
+              "key": key, "enabled": True, "reasoning_mode": args.reasoning_mode}
     screenshot = "data:image/png;base64," + base64.b64encode(SCREEN.read_bytes()).decode("ascii")
     device = bench_device.Device(allow_existing=False)
     owner = "f01-matched-feedback-" + args.mode
     tester = FixedScreenTester(device, owner, 36, bench_device.TOOLS, lambda message: progress(message))
     receipt = {"protocol": "2026-12-02-f01-matched-feedback", "mode": args.mode,
                "source_sha256": SOURCE_SHA, "feedback_image_sha256": SCREEN_SHA,
-               "request": PROMPT, "model": "deepseek-flash", "model_token_cap": TOKEN_CAP,
+               "request": PROMPT, "model": "deepseek-flash", "model_token_cap": args.token_cap,
+               "reasoning_mode": args.reasoning_mode,
                "target_api": 36, "resolution": [1260, 2800], "density": 480,
                "build_feedback_allowed": args.mode == "agent", "started": time.time()}
 
@@ -110,7 +116,8 @@ def main():
                                        36, SOURCE_SHA, PROMPT, config, progress,
                                        tester=tester, feedback_image=screenshot)
         receipt.update(outcome=result.get("outcome"), model_calls=result.get("model_calls"),
-                       model_usage=result.get("model_usage"), build_count=result.get("build_count"),
+                       model_usage=result.get("model_usage"), model_versions=result.get("model_versions"),
+                       build_count=result.get("build_count"),
                        candidate_sha256=result.get("sha256"), summary=result.get("summary"))
     except (Exception, KeyboardInterrupt) as exc:
         receipt.update(outcome="error", error_type=type(exc).__name__,
@@ -128,6 +135,7 @@ def main():
             saved = json.loads(trace.read_text(encoding="utf-8"))
             receipt.setdefault("model_calls", saved.get("model_calls"))
             receipt.setdefault("model_usage", saved.get("model_usage"))
+            receipt.setdefault("model_versions", saved.get("model_versions"))
             receipt.setdefault("build_count", saved.get("build_count"))
             receipt["agent_trace_sha256"] = digest(trace)
         candidate = trial / "candidate.apk"
