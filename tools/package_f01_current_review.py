@@ -32,6 +32,9 @@ FLASH_FINAL_TRACE = ROOT / "build/f01-exe-feedback-flash-v0631-final/storage/dat
 FLASH_FINAL_APK = ROOT / "build/f01-exe-feedback-flash-v0631-final/repaired-candidate.apk"
 FLASH_SOURCE_APK = ROOT / "fixtures/tea-timer/tea-timer-en.apk"
 FLASH_FIRST_APK = ROOT / "build/f01-exe-feedback-flash-v0631-final/first-candidate.apk"
+REPLAY_RECEIPT = ROOT / "build/f01-reviewer-replay-ui/receipt.json"
+REPLAY_FAILED_SCREEN = ROOT / "build/f01-reviewer-replay-ui/failed.png"
+REPLAY_REPAIRED_SCREEN = ROOT / "build/f01-reviewer-replay-ui/repaired.png"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
@@ -49,6 +52,9 @@ EXPECTED = {
     FLASH_FINAL_APK: "5c83df7af0ef3db3ee7ea86b8891421be290a2898015dfb22fd19ba7fc3430ae",
     FLASH_SOURCE_APK: "1476a30063a68f27a2e3c10d3d99383aeee0afbf5177e09fbc44f36cc6f237da",
     FLASH_FIRST_APK: "f94ef45394ef38cd0e2dfd29d1137fe161374ef709830539ebf4855363f6fc2a",
+    REPLAY_RECEIPT: "fc4487b698de4642a3c49d5b2ce373d1792226e3d77132e4962e2d9e9ee2076d",
+    REPLAY_FAILED_SCREEN: "a7853fa2b68d892d34c37a451ebfd503b215b142dbbfd7c8cf36ee07a072f26f",
+    REPLAY_REPAIRED_SCREEN: "7f1e774a78ffd3dfde8620c8028f49b4753d1d25cc291cb3f57418b6e1ef391c",
 }
 SKIP_PREFIXES = (".github/", "old_apk/", "dist/", "build/", "artifacts/", "交付/")
 SKIP_FILES = frozenset({"AGENTS.md", ".gitignore"})
@@ -149,6 +155,18 @@ def build(output: Path) -> dict:
             or not any(row.get("model") == "deepseek-flash" for row in final_trace["model_versions"])
             or not {"replace_text", "build_apk", "test_apk", "device_action", "finish"}.issubset(live_tools)):
         raise ValueError("Completed EXE Flash feedback trial changed")
+    replay = json.loads(REPLAY_RECEIPT.read_text(encoding="utf-8"))
+    cases = replay.get("cases") or []
+    if not (replay.get("exe_sha256") == EXPECTED[EXE]
+            and replay.get("archive_sha256") == "a1dcae759876c3d4d6e52dd8d0995eaae7de05be9c6a3aae8f8b851b502badcc"
+            and replay.get("model_calls") == 0 and not replay.get("error") and len(cases) == 2
+            and cases[0]["import_sha256"] == cases[0]["installed_sha256"] == EXPECTED[FLASH_FIRST_APK]
+            and cases[1]["import_sha256"] == cases[1]["installed_sha256"] == EXPECTED[FLASH_FINAL_APK]
+            and cases[0]["screen_sha256"] == EXPECTED[REPLAY_FAILED_SCREEN]
+            and cases[1]["screen_sha256"] == EXPECTED[REPLAY_REPAIRED_SCREEN]
+            and [row["expected"] for row in cases[0]["observations"]] == ["Brew 1 started"]
+            and [row["expected"] for row in cases[1]["observations"]] == ["第1次计时已启动", "第2次计时已启动"]):
+        raise ValueError("Public reviewer ZIP replay evidence changed")
     agent = json.loads(AGENT_ACCEPTANCE.read_text(encoding="utf-8"))
     control = json.loads(CONTROL_ACCEPTANCE.read_text(encoding="utf-8"))
     if agent["status"] != "behavior-verified" or control["status"] != "behavior-verified":
@@ -168,6 +186,7 @@ def build(output: Path) -> dict:
             "独立验收四步通过，但只覆盖自有纯 Java 样本与 Android 16 x86_64 模拟器。"
             "示例目录依次提供该试验的原包、首轮失败候选和第二轮修复候选，"
             "可用本包根目录的《初赛复核说明.md》按哈希和界面复跑。"
+            "另附从前一版公开技术 ZIP 解压后零模型调用复跑的设备回执与前后截图。"
             "Sensor Readout 的第三方 APK 只在本机测试；模拟器证据见源码内的验证文档。"
             "Android 16 ARM64 真机和非开发者试用仍待补。\n\n"
             "本附件不是官网必填的申报书压缩包。官方 F01 DOCX 模板尚未取得，"
@@ -186,6 +205,9 @@ def build(output: Path) -> dict:
         "证据/Flash-草稿恢复独立验收.json": FLASH_RECOVERY_RECEIPT.read_bytes(),
         "证据/EXE-真实Flash反馈-回执.json": FLASH_FINAL_RECEIPT.read_bytes(),
         "证据/EXE-真实Flash反馈-轨迹.json": FLASH_FINAL_TRACE.read_bytes(),
+        "证据/公开复核包-独立重放.json": REPLAY_RECEIPT.read_bytes(),
+        "截图/首轮失败.png": REPLAY_FAILED_SCREEN.read_bytes(),
+        "截图/修复候选.png": REPLAY_REPAIRED_SCREEN.read_bytes(),
         "示例/自有茶水计时器-Android16-x86_64.apk": FLASH_RECOVERED_APK.read_bytes(),
         "示例/自有茶水计时器-原包.apk": FLASH_SOURCE_APK.read_bytes(),
         "示例/自有茶水计时器-首轮失败候选.apk": FLASH_FIRST_APK.read_bytes(),
