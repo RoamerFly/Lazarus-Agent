@@ -69,7 +69,6 @@ def discover_sdk() -> Path | None:
     candidates.append(configure_environment().runtime("android-lab") / "lab-sdk")
     if local:
         candidates.append(Path(local) / "LegacyApkReviver" / "lab-sdk")
-    candidates.append(Path(r"E:\Software\Android-Tool\Sdk"))
     seen: set[Path] = set()
     for candidate in candidates:
         candidate = candidate.expanduser().resolve(strict=False)

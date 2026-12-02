@@ -61,6 +61,11 @@ class PrepareLabSafetyTests(unittest.TestCase):
         self.assertIn("system-image", report["missing"])
         self.assertEqual(report["payloadSize"], 0)
 
+    def test_missing_runtime_sources_do_not_borrow_developer_sdk(self) -> None:
+        with patch.dict(os.environ, {'LOCALAPPDATA': str(self.root / 'empty-local')}, clear=True), \
+             patch.object(prepare_lab, 'discover_sdk', return_value=None):
+            self.assertEqual(prepare_lab._source_sdks(self.root / 'runtime' / 'lab-sdk'), [])
+
     def test_prepare_reuses_read_only_sources_and_activates_runtime(self) -> None:
         source = self.root / "source-sdk"
         (source / "platform-tools").mkdir(parents=True)

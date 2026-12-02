@@ -7,8 +7,8 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_VIDEO = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/界面操作-精剪.mp4"
-DEFAULT_OUTPUT = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-其他材料视频候选.zip"
+DEFAULT_VIDEO = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/界面操作-精剪-v0.6.31.mp4"
+DEFAULT_OUTPUT = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-其他材料视频候选-v0.6.31.zip"
 
 
 def digest(path):

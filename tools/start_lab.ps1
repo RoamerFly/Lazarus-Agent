@@ -2,13 +2,14 @@ param(
     [Parameter(Mandatory)][ValidateSet('30','34','35','36')]$Api,
     [Parameter(Mandatory)][ValidatePattern('^Reviver[A-Za-z0-9]+$')]$Name,
     [Parameter(Mandatory)][ValidateRange(5554,5680)][int]$Port,
-    [string]$Sdk = 'E:\Software\Android-Tool\Sdk',
+    [string]$Sdk = $env:REVIVER_SDK,
     [string]$Lab = 'E:\Agent\android-reviver-lab',
     [switch]$Window,
     [switch]$ResetBench,
     [switch]$DryRun
 )
 $ErrorActionPreference='Stop'
+if (-not $Sdk) { throw '请传入 -Sdk 或设置 REVIVER_SDK，指向已准备的 Android SDK' }
 function Use-AsciiPath([string]$OriginalPath, [switch]$CreateTarget) {
     # emulator.exe still rejects SDK, AVD and image paths containing non-ASCII
     # characters on some Windows builds. A stable local junction keeps a

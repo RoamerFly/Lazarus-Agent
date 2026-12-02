@@ -1,0 +1,122 @@
+"""Extract the public ZIP and test the EXE without a developer toolchain."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+from urllib.request import urlopen
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.package_public_windows import FOLDER, verify
+
+
+def isolated_environment(folder: Path, port: int) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("REVIVER_", "LAZARUS_"))
+           and key not in {"JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT"}}
+    for name in ("temp", "fake-local", "fake-roaming"):
+        (folder / name).mkdir(exist_ok=True)
+    env.update(PATH=str(Path(env.get("SystemRoot", r"C:\Windows")) / "System32"),
+               TEMP=str(folder / "temp"), TMP=str(folder / "temp"),
+               LOCALAPPDATA=str(folder / "fake-local"),
+               APPDATA=str(folder / "fake-roaming"),
+               REVIVER_PORT=str(port), LAZARUS_MIGRATE_LEGACY="0")
+    return env
+
+
+def check(archive: Path, extract_to: Path, port: int, receipt: Path, smoke_service: bool) -> dict:
+    archive = archive.resolve(strict=True)
+    extract_to = extract_to.resolve(strict=False)
+    receipt = receipt.resolve(strict=False)
+    package = verify(archive)
+    if extract_to.exists():
+        raise FileExistsError(f"Isolated extraction directory already exists: {extract_to}")
+    extract_to.mkdir(parents=True)
+    with ZipFile(archive) as bundle:
+        bundle.extractall(extract_to)
+    folder = extract_to / FOLDER
+    exe = folder / "Lazarus-Agent.exe"
+    env = isolated_environment(folder, port)
+    selftest = folder / "self-test.json"
+    run = subprocess.Popen([str(exe), "--self-test", "--self-test-report", str(selftest)],
+                           cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        run.wait(timeout=120)
+    except subprocess.TimeoutExpired as error:
+        subprocess.run(["taskkill.exe", "/PID", str(run.pid), "/T", "/F"],
+                       capture_output=True, timeout=15,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+        raise RuntimeError("Isolated EXE self-test timed out") from error
+    if run.returncode or not selftest.is_file():
+        raise RuntimeError(f"Isolated EXE self-test failed: {run.returncode}")
+    payload = json.loads(selftest.read_text(encoding="utf-8"))
+    if (payload.get("version") != package["version"] or
+            payload["environment"]["sdk"] is not None or
+            payload["environment"]["java"] is not None or
+            payload["environment"]["webview2_bundled"] is not True):
+        raise ValueError("Public package borrowed host SDK/Java or lacks its WebView2 runtime")
+    result = {**package, "extracted_to": str(folder), "self_test_exit": 0,
+              "self_test_version": payload["version"], "host_sdk_borrowed": False,
+              "host_java_borrowed": False, "webview2_bundled": True}
+    if smoke_service:
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                raise RuntimeError(f"Port {port} was already in use")
+        process = subprocess.Popen([str(exe)], cwd=folder, env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError(f"Public EXE exited during startup: {process.returncode}")
+                try:
+                    with urlopen(f"http://127.0.0.1:{port}/api/config", timeout=2) as response:
+                        config = json.load(response)
+                    break
+                except (OSError, ValueError):
+                    time.sleep(.4)
+            else:
+                raise RuntimeError("Public EXE workbench service did not start")
+            if config.get("desktop_protocol") != 1:
+                raise RuntimeError("Unexpected workbench protocol")
+            result["service_ready"] = True
+            result["api36_ready_before_download"] = bool(config.get("targets", {}).get("36"))
+        finally:
+            if process.poll() is None:
+                subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                               capture_output=True, timeout=15,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Test-owned EXE process did not exit")
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--extract-to", type=Path, required=True)
+    parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=18899)
+    parser.add_argument("--smoke-service", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(check(args.archive, args.extract_to, args.port,
+                           args.receipt, args.smoke_service), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

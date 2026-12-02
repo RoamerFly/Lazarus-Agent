@@ -15,9 +15,10 @@ ROOT = Path(__file__).resolve().parent
 PATHS = configure_environment()
 # Resource discovery deliberately avoids shutil.which/Android Studio and works
 # when a portable EXE is launched with an empty PATH.
-SDK = discover_sdk() or Path(os.environ.get("REVIVER_SDK", r"E:\Software\Android-Tool\Sdk"))
+SDK = discover_sdk() or Path(os.environ.get("REVIVER_SDK") or PATHS.runtime("android-lab") / "lab-sdk")
 _legacy_arm_lab = Path(r"E:\Agent\android-reviver-lab")
-_storage_explicit = bool(os.environ.get("LAZARUS_STORAGE_ROOT") or os.environ.get("LAZARUS_PORTABLE") or os.environ.get("LAZARUS_PORTABLE_ROOT"))
+_storage_explicit = bool(os.environ.get("LAZARUS_STORAGE_ROOT") or os.environ.get("LAZARUS_PORTABLE") or
+                         os.environ.get("LAZARUS_PORTABLE_ROOT") or (PATHS.root / "portable.flag").is_file())
 # Preserve the already paired 77 GiB ARM lab in normal upgrades.  Explicit
 # portable/QA storage is intentionally isolated and never borrows that state.
 LAB = Path(os.environ["REVIVER_LAB"]) if os.environ.get("REVIVER_LAB") else (
@@ -45,7 +46,7 @@ def refresh_toolchain(sdk: Path | None = None) -> dict[str, str]:
     global SDK, ADB, TOOLS
     if sdk is not None:
         os.environ["REVIVER_SDK"] = str(sdk)
-    SDK = discover_sdk() or Path(os.environ.get("REVIVER_SDK", r"E:\Software\Android-Tool\Sdk"))
+    SDK = discover_sdk() or Path(os.environ.get("REVIVER_SDK") or PATHS.runtime("android-lab") / "lab-sdk")
     ADB = SDK / "platform-tools" / "adb.exe"
     TOOLS = _build_tools()
     # These modules historically imported ADB/TOOLS by value. Refresh their

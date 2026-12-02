@@ -310,7 +310,6 @@ def _source_sdks(destination: Path) -> list[Path]:
     local = os.environ.get("LOCALAPPDATA", "")
     if local:
         candidates.append(Path(local) / "LegacyApkReviver" / "lab-sdk")
-    candidates.append(Path(r"E:\Software\Android-Tool\Sdk"))
     seen: set[Path] = set()
     result: list[Path] = []
     for root in candidates:

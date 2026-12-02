@@ -98,6 +98,16 @@ class OfflineKitTests(unittest.TestCase):
             self.assertEqual(offline_kit.discover_sdk(), moved/'env/android-sdk')
             self.assertEqual(offline_kit.discover_java_home(), moved/'env/jre')
 
+    def test_missing_portable_sdk_does_not_borrow_developer_machine(self):
+        program = self.root / 'clean release'
+        program.mkdir()
+        local = self.root / 'empty-local'
+        with patch.dict(os.environ, {
+            'PATH': '', 'LOCALAPPDATA': str(local),
+            'LAZARUS_STORAGE_ROOT': str(self.root / 'clean-storage'),
+        }, clear=True), patch.object(offline_kit, '_program_root', return_value=program):
+            self.assertIsNone(offline_kit.discover_sdk())
+
 
 if __name__ == "__main__":
     unittest.main()
