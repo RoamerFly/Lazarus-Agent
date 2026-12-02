@@ -145,12 +145,13 @@ class Workspace:
     def read_stack_frame(self, class_name, method, source_line):
         """Resolve a Java crash frame to nearby smali without scanning a whole class."""
         if (not isinstance(class_name, str) or not re.fullmatch(
-                r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+", class_name) or
+                r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*", class_name) or
                 not isinstance(method, str) or not re.fullmatch(r"[A-Za-z_$<>][A-Za-z0-9_$<>]*", method) or
                 type(source_line) is not int or not 1 <= source_line <= 1_000_000):
             raise ValueError("请提供完整类名、方法名和 Java 调用栈行号")
         relative = class_name.replace(".", "/") + ".smali"
-        matches = list(self.root.glob("smali*/" + relative))
+        pattern = "smali*/" + (relative if "." in class_name else "**/" + relative)
+        matches = list(self.root.glob(pattern))
         if len(matches) != 1:
             raise ValueError("调用栈类无法唯一定位到 APK smali 文件")
         path = matches[0].relative_to(self.root).as_posix()

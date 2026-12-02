@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _resume_draft, run, tool_definitions
+from feature_agent import Session, _compact_history, _resume_draft, _stack_frame_evidence, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -91,6 +91,67 @@ class WorkspaceTests(unittest.TestCase):
             self.ws.read_stack_frame("example.Screen", "onTick", 23)
         with self.assertRaises(ValueError):
             self.ws.read_stack_frame("../example.Screen", "onTick", 23)
+
+    def test_feedback_stack_prefetch_uses_real_code_and_survives_compaction(self):
+        self.ws.create_text_file("smali/example/Screen.smali", ".method public onTick()V\n"
+                                 "    .line 23\n    invoke-virtual {p0}, Lexample/Screen;->redraw()V\n"
+                                 ".end method\n")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        evidence = _stack_frame_evidence(session, "崩溃在 Screen.onTick 第 23 行",
+                                         {"log": "at android.app.Activity.onCreate(Activity.java:100)"})
+        self.assertEqual(len(evidence), 1)
+        self.assertIn("redraw", evidence[0]["content"])
+        self.assertTrue(session.trace[0]["preflight"])
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "fix"},
+                    {"role": "user", "content": "异常栈预定位：" + evidence[0]["content"]}]
+        for number in range(7):
+            messages.extend([{"role": "assistant", "content": str(number)},
+                             {"role": "user", "content": "continue"}])
+        _compact_history(messages, session.trace)
+        self.assertTrue(messages[2]["content"].startswith("异常栈预定位"))
+
+    def test_feedback_stack_prefetch_accepts_canonical_frame(self):
+        self.ws.create_text_file("smali/example/Screen.smali", ".method public onTick()V\n"
+                                 "    .line 23\n    return-void\n.end method\n")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        evidence = _stack_frame_evidence(session, "repair", {
+            "log": "at example.Screen.onTick(Screen.java:23)"})
+        self.assertEqual(evidence[0]["source_line"], 23)
+
+    def test_resumed_stack_feedback_starts_with_focused_evidence(self):
+        self.ws.create_text_file("smali/example/Screen.smali", ".method public onTick()V\n"
+                                 "    .line 23\n    return-void\n.end method\n")
+        before, after = b"<manifest/>", b"<manifest />"
+        trace = self.root / "draft.json"
+        trace.write_text(json.dumps({"source_sha256": "source",
+            "tools": [{"tool": "replace_text", "ok": True,
+                       "arguments": {"path": "AndroidManifest.xml", "sha256": digest(before),
+                                     "old": before.decode(), "new": after.decode()}}],
+            "changes": [{"path": "AndroidManifest.xml", "before_sha256": digest(before),
+                         "after_sha256": digest(after)}]}), encoding="utf-8")
+        seen = []
+        def model(url, payload, key, **kwargs):
+            evidence = json.loads(payload["messages"][1]["content"])
+            seen.append(evidence)
+            self.assertEqual(len(evidence["history"]), 2)
+            self.assertIn("异常栈预定位", payload["messages"][-1]["content"])
+            return {"role": "assistant", "content": "diagnosed", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "已读取异常栈"})}}]}
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "at example.Screen.onTick(Screen.java:23)",
+                         {"url": "http://local", "model": "flash", "key": ""}, lambda _: None,
+                         history=[{"role": "user", "text": str(i)} for i in range(12)],
+                         resume_trace=trace)
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(result["tool_trace"][0]["ok"])
 
     def test_compaction_keeps_complete_recent_tool_cycles(self):
         messages = [{"role": "system", "content": "rules"},

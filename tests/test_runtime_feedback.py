@@ -19,7 +19,7 @@ class RuntimeFeedbackTests(unittest.TestCase):
         import workbench
         captured = []
         def agent(source, output, tools, api, expected_hash, request, config, progress, **kwargs):
-            captured.append(kwargs["resume_trace"])
+            captured.append(kwargs)
             return {"outcome": "analysis", "summary": "保留诊断"}
         with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
                 patch("model_settings.get_config", return_value=CONFIG), \
@@ -30,6 +30,11 @@ class RuntimeFeedbackTests(unittest.TestCase):
             trace = folder / "feature-candidates" / draft / "agent-trace.json"
             trace.parent.mkdir(parents=True); trace.write_text("{}", encoding="utf-8")
             workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                   "messages": [{"role": "user", "text": "原始需求"},
+                                                {"role": "assistant", "text": "大量旧诊断" * 100,
+                                                 "agent_progress": True},
+                                                {"role": "assistant", "text": "本轮模型未能完成修改。预算耗尽"},
+                                                {"role": "assistant", "text": "已记录问题。请补充信息"}],
                                    "package": {"package": "sample.app", "sha256": "hash"},
                                    "last_feature_draft": draft})
             client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
@@ -41,7 +46,8 @@ class RuntimeFeedbackTests(unittest.TestCase):
                 if client.get(f"/api/jobs/{job}").json()["status"] != "running":
                     break
                 time.sleep(.01)
-            self.assertEqual(captured, [trace])
+            self.assertEqual(captured[0]["resume_trace"], trace)
+            self.assertEqual(captured[0]["history"], [{"role": "user", "text": "原始需求"}])
 
     def test_image_is_sent_as_image_and_does_not_exhaust_text_budget(self):
         content = user_content("runtime fault", IMAGE, CONFIG)

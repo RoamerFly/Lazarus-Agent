@@ -339,7 +339,8 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         output = folder / "feature-candidates" / run_id / "candidate.apk"
         history = [{"role": m["role"], "text": m.get("text", "")[:1800]}
                    for m in state.get("messages", [])[:-2]
-                   if not m.get("agent_progress") or len(m.get("text", "")) >= 100][-12:]
+                   if not m.get("agent_progress") and not (m["role"] == "assistant" and
+                       str(m.get("text", "")).startswith(("本轮模型未能完成修改", "已记录问题。请补充")))][-12:]
         def make_tester(api):
             return AgentDevice(device, folder.name, api, TOOLS, progress)
 
