@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _resume_draft, _stack_frame_evidence, run, tool_definitions
+from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -136,7 +136,16 @@ class WorkspaceTests(unittest.TestCase):
             evidence = json.loads(payload["messages"][1]["content"])
             seen.append(evidence)
             self.assertEqual(len(evidence["history"]), 2)
-            self.assertIn("异常栈预定位", payload["messages"][-1]["content"])
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            if len(seen) == 1:
+                self.assertIn("异常栈预定位", payload["messages"][-1]["content"])
+                self.assertNotIn("search_text", names)
+                self.assertIn("expand_scope", names)
+                return {"role": "assistant", "content": "需要额外证据", "tool_calls": [{
+                    "id": "expand", "function": {"name": "expand_scope", "arguments": json.dumps({
+                        "reason": "异常调用依赖另一处资源的初始化，需要跨文件检查"})}}]}
+            self.assertIn("search_text", names)
+            self.assertNotIn("expand_scope", names)
             return {"role": "assistant", "content": "diagnosed", "tool_calls": [{
                 "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
                     "outcome": "analysis", "summary": "已读取异常栈"})}}]}
@@ -150,8 +159,20 @@ class WorkspaceTests(unittest.TestCase):
                          history=[{"role": "user", "text": str(i)} for i in range(12)],
                          resume_trace=trace)
         self.assertEqual(result["outcome"], "analysis")
-        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen), 2)
         self.assertTrue(result["tool_trace"][0]["ok"])
+        self.assertEqual(result["tool_trace"][1], {"tool": "expand_scope", "ok": True})
+
+    def test_focused_stack_caps_model_usage_before_first_build(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.focused_stack = True
+        session.model_usage["total_tokens"] = 60_000
+        with self.assertRaisesRegex(ModelToolError, "token 用量达到上限"):
+            _loop(session, [{"role": "system", "content": "focus"},
+                            {"role": "user", "content": "crash"}],
+                  tool_definitions(False), {"url": "http://local", "model": "test", "key": ""},
+                  lambda _: None)
 
     def test_compaction_keeps_complete_recent_tool_cycles(self):
         messages = [{"role": "system", "content": "rules"},

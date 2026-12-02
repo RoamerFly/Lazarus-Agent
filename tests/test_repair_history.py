@@ -8,6 +8,13 @@ from repair_history import archive_version, record_feedback
 
 
 class HistoryTests(unittest.TestCase):
+    def test_feedback_without_image_does_not_claim_screenshot(self):
+        with tempfile.TemporaryDirectory() as data:
+            state = {"messages": []}
+            record_feedback(Path(data), state, {"kind": "issue", "text": "进入详情时闪退"})
+            self.assertEqual(state["messages"][-1]["text"],
+                             "已记录问题。可继续修复，或补充复现步骤。")
+
     def test_retry_keeps_old_bytes_and_resolves_related_issue(self):
         with tempfile.TemporaryDirectory() as data:
             root=Path(data)

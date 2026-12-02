@@ -340,7 +340,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         history = [{"role": m["role"], "text": m.get("text", "")[:1800]}
                    for m in state.get("messages", [])[:-2]
                    if not m.get("agent_progress") and not (m["role"] == "assistant" and
-                       str(m.get("text", "")).startswith(("本轮模型未能完成修改", "已记录问题。请补充")))][-12:]
+                       str(m.get("text", "")).startswith(("本轮模型未能完成修改", "已记录问题。")))][-12:]
         def make_tester(api):
             return AgentDevice(device, folder.name, api, TOOLS, progress)
 
@@ -367,6 +367,8 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             archive_version(folder, state)
             legacy_body = {**body, "task": None} if "steps" in (body.get("task") or {}) else body
             record_feedback(folder, state, legacy_body, existing_message=user_message)
+            if state.get("last_feature_draft"):
+                state["messages"][-1]["text"] = "本轮未生成 APK；草稿和反馈已保留。可直接继续修复，或补充新证据。"
         elif result["outcome"] == "candidate":
             state.pop("last_feature_draft", None)
             from diagnose import manifest_changes

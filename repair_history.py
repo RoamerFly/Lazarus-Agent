@@ -135,5 +135,6 @@ def record_feedback(folder, state, body, *, existing_message=None):
             version["phone"]="用户反馈有问题"
         state["pending_feedback"]={"id":feedback_id,"version":number,"task":task,"text":text.strip(),"attachment":image}
         answer=("已记录复现步骤。点击「继续修复」后，我会重新运行原包、检查故障并复测。"
-                if task else "已记录问题。请补充点击的控件和预期内容，或使用「继续修复」重新执行现有诊断。截图会随本次反馈保存在本机。")
+                if task else ("已记录问题和截图。可继续修复，或补充复现步骤。" if image
+                              else "已记录问题。可继续修复，或补充复现步骤。"))
     add_message(state,"assistant",answer,version=number)

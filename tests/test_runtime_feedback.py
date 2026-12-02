@@ -14,6 +14,32 @@ CONFIG = {"url": "https://api.deepseek.com", "model": "deepseek-flash", "key": "
 
 
 class RuntimeFeedbackTests(unittest.TestCase):
+    def test_failed_draft_feedback_points_to_resumable_work(self):
+        from fastapi.testclient import TestClient
+        import workbench
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=__import__("model_tools").ModelToolError("预算耗尽")), \
+                patch.object(workbench, "ready", return_value=False):
+            job, draft = "a" * 32, "b" * 32
+            folder = Path(temporary) / job
+            folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
+            trace = folder / "feature-candidates" / draft / "agent-trace.json"
+            trace.parent.mkdir(parents=True); trace.write_text("{}", encoding="utf-8")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                   "package": {"package": "sample.app", "sha256": "hash"},
+                                   "last_feature_draft": draft})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            response = client.post(f"/api/jobs/{job}/message", json={"kind": "issue",
+                "text": "详情页崩溃", "use_configured_model": True, "resume_draft_id": draft},
+                headers={"x-reviver-token": workbench.TOKEN})
+            self.assertEqual(response.status_code, 200)
+            for _ in range(100):
+                state = client.get(f"/api/jobs/{job}").json()
+                if state["status"] != "running": break
+                time.sleep(.01)
+            self.assertIn("草稿和反馈已保留", state["messages"][-1]["text"])
+
     def test_workbench_passes_failed_draft_to_feedback_continuation(self):
         from fastapi.testclient import TestClient
         import workbench
