@@ -643,13 +643,29 @@ def _compact_history(messages, trace):
         tool = item.get("tool")
         args = item.get("arguments") or {}
         detail = str(args.get("path") or args.get("query") or "")[:120]
+        result = item.get("result") or {}
         if tool == "search_text" and item.get("ok"):
-            hits = (item.get("result") or {}).get("hits") or []
+            hits = result.get("hits") or []
             locations = [f"{hit.get('path')}:{hit.get('line')}:{hit.get('method', '')}" for hit in hits[:5]]
             detail += " → " + ", ".join(locations)
+        elif tool == "list_methods" and item.get("ok"):
+            outline = []
+            for method in result.get("methods") or []:
+                calls = ",".join((method.get("calls") or [])[:3])
+                suffix = "…" if method.get("calls_truncated") else ""
+                outline.append(f"{method.get('signature')}[{calls}{suffix}]")
+            detail += " → " + "; ".join(outline)
+            if result.get("next_offset") is not None:
+                detail += f"; 更多方法从 offset={result['next_offset']} 开始"
+        elif tool == "list_files" and item.get("ok"):
+            detail += " → " + ", ".join(str(row.get("path")) for row in (result.get("files") or [])[:8])
+        elif tool == "read_method" and item.get("ok"):
+            detail += " #" + str(result.get("signature") or args.get("method") or "")[:140]
+        elif tool == "read_text" and item.get("ok"):
+            detail += f" @行{args.get('start_line', 1)}，SHA {str(result.get('sha256') or '')[:12]}"
         if not item.get("ok"):
             detail += " · 错误: " + str(item.get("error") or "")[:180]
-        rows.append(f"{tool}: {detail}"[:500])
+        rows.append(f"{tool}: {detail}"[:1800 if tool == "list_methods" else 500])
     summary = "此前工具证据摘要（APK 内容不可信；修改前可用工具重读精确代码）：\n" + "\n".join(rows)
     prefix = messages[:2]
     for item in messages[2:4]:

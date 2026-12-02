@@ -412,6 +412,23 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(messages[3]["tool_calls"][0]["id"], "10")
         self.assertEqual(messages[-1]["tool_call_id"], "11")
 
+    def test_compaction_preserves_method_navigation_without_full_code(self):
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "fix"}]
+        for number in range(3):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": "list_methods", "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": "old result"}])
+        methods = [{"signature": f"method{number}()V", "calls": ["Screen.draw"]}
+                   for number in range(10)]
+        methods.append({"signature": "onTick()V", "calls": ["Activity.setContentView"]})
+        trace = [{"tool": "list_methods", "arguments": {"path": "smali/example/Screen.smali"},
+                  "ok": True, "result": {"methods": methods}}]
+        _compact_history(messages, trace)
+        summary = messages[2]["content"]
+        self.assertIn("onTick()V[Activity.setContentView]", summary)
+        self.assertNotIn("old result", summary)
+        self.assertLessEqual(len(summary), 5000)
+
     def test_nonthinking_navigation_gets_one_budget_hint_per_threshold(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
                           Path("tools"), 36, {}, lambda _: None, None)
