@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _resume_draft, run
+from feature_agent import Session, _compact_history, _resume_draft, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -60,6 +60,37 @@ class WorkspaceTests(unittest.TestCase):
         hits = self.ws.search_text("samplerate")["hits"]
         self.assertEqual(hits[0]["method"], "onCreate()V")
         self.assertEqual(hits[0]["line"], 3)
+
+    def test_crash_stack_frame_locates_method_and_allows_immediate_edit(self):
+        path = "smali_classes2/de/onyxbits/sensorreadout/ReadoutActivity.smali"
+        self.ws.create_text_file(path, ".class public Lde/onyxbits/sensorreadout/ReadoutActivity;\n"
+                                 ".method public onTick()V\n"
+                                 "    .line 234\n"
+                                 "    invoke-virtual {p0, v1}, Lde/onyxbits/sensorreadout/ReadoutActivity;->setContentView(Landroid/view/View;)V\n"
+                                 "    return-void\n.end method\n")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        definition_names = {item["function"]["name"] for item in tool_definitions(False)}
+        self.assertIn("read_stack_frame", definition_names)
+        frame = session.dispatch("read_stack_frame", {
+            "class_name": "de.onyxbits.sensorreadout.ReadoutActivity",
+            "method": "onTick", "source_line": 234})
+        self.assertEqual(frame["path"], path)
+        self.assertEqual(frame["smali_line"], 3)
+        self.assertIn("setContentView", frame["content"])
+        edited = session.dispatch("replace_text", {"path": path, "sha256": frame["sha256"],
+            "old": "    invoke-virtual {p0, v1}, Lde/onyxbits/sensorreadout/ReadoutActivity;->setContentView(Landroid/view/View;)V",
+            "new": "    nop"})
+        self.assertEqual(edited["path"], path)
+
+    def test_crash_stack_frame_rejects_ambiguous_and_invalid_locations(self):
+        path = "smali/example/Screen.smali"
+        self.ws.create_text_file(path, ".method public onTick()V\n    .line 23\n"
+                                 "    .line 23\n.end method\n")
+        with self.assertRaises(ValueError):
+            self.ws.read_stack_frame("example.Screen", "onTick", 23)
+        with self.assertRaises(ValueError):
+            self.ws.read_stack_frame("../example.Screen", "onTick", 23)
 
     def test_compaction_keeps_complete_recent_tool_cycles(self):
         messages = [{"role": "system", "content": "rules"},

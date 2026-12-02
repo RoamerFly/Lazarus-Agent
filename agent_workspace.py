@@ -142,6 +142,34 @@ class Workspace:
         return {"path": path, "sha256": sha, "signature": match[1],
                 "content": match[0], "start_line": text[:match.start()].count("\n")+1}
 
+    def read_stack_frame(self, class_name, method, source_line):
+        """Resolve a Java crash frame to nearby smali without scanning a whole class."""
+        if (not isinstance(class_name, str) or not re.fullmatch(
+                r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+", class_name) or
+                not isinstance(method, str) or not re.fullmatch(r"[A-Za-z_$<>][A-Za-z0-9_$<>]*", method) or
+                type(source_line) is not int or not 1 <= source_line <= 1_000_000):
+            raise ValueError("请提供完整类名、方法名和 Java 调用栈行号")
+        relative = class_name.replace(".", "/") + ".smali"
+        matches = list(self.root.glob("smali*/" + relative))
+        if len(matches) != 1:
+            raise ValueError("调用栈类无法唯一定位到 APK smali 文件")
+        path = matches[0].relative_to(self.root).as_posix()
+        _, text = self._text(path)
+        current = None
+        found = []
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.startswith(".method "):
+                current = line.split()[-1]
+            elif line.startswith(".end method"):
+                current = None
+            if current is not None and current.split("(")[0] == method and line.strip() == f".line {source_line}":
+                found.append(number)
+        if len(found) != 1:
+            raise ValueError("Java 行号在该方法中无法唯一定位，请改用 read_method 或 search_text")
+        result = self.read_text(path, max(1, found[0] - 14), 35)
+        return {**result, "method": method, "source_line": source_line,
+                "smali_line": found[0]}
+
     @staticmethod
     def _query(pattern, offset):
         if not isinstance(pattern, str) or not 1 <= len(pattern) <= 200 or type(offset) is not int or not 0 <= offset <= 20000:

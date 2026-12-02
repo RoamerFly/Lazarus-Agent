@@ -15,3 +15,15 @@ DeepSeek `deepseek-flash` 运行结果：40 次模型请求，供应商返回的
 为后续继续修复，工作台现在支持按来源 APK 哈希、操作结果和最终文件哈希回放上轮未构建的文本改动，并在同类反馈时保留较长的诊断说明。此恢复机制已用上述真实失败轨迹**离线**复核：两个文件均能从首轮候选重放到记录的哈希。该验证只证明草稿恢复，不证明其能编译或解决底部布局；本阶段停止真实模型调用，待后续有明确复测方案时再用 Flash 验证。
 
 此批通用改进通过 214 项单元测试。重建后的 `dist/Lazarus-Agent.exe` SHA-256 为 `76b5ad5d524200db9a6ad204e83fa887b86c3ee542cd75ecf8d54f222cd316ed`；无窗口便携自检退出码 0，1261 个环境文件哈希通过，内置 Java、ADB 和 Apktool 启动检查均为 0。原始校验结果在本机 `build/f01-p1c-static/portable-after-draft-final.json`。
+
+## 2026-12-02 继续：草稿构建与模拟器实测
+
+工作台用真实失败轨迹恢复了两处草稿修改。接入明确的崩溃反馈后，Flash 再执行 16 次模型请求、260,851 tokens 和 22 次新工具调用，仍在修改前触及预算上限，未发布候选。记录 ID `abc77e7f40f04c0a9aeba0364367a2e9`。因此第二轮 Agent 独立修复依旧判为失败。
+
+离线回放原草稿后可以回编并签名，但在 API 36 模拟器打开加速度详情时崩溃。真实异常为 `IllegalStateException: The specified child already has a parent`，调用栈定位 `ReadoutActivity.onTick(ReadoutActivity.java:234)`。草稿先把 `chartView` 加到 `LinearLayout`，首次采样又调用 `setContentView(chartView)`，重复挂载同一视图。
+
+随后由人工依据这条调用栈删除重复挂载调用，再用同一通用回编工具签名。**这是人工工程补救，不计作 Agent 独立成功。**本地 APK 为 `artifacts/verified/Sensor-Readout-2.4-截图反馈人工补救-Android16模拟器.apk`，SHA-256 `884cd68a333bdbd3fbf08975f08b824d48bee060d653ff6012a7fd4073dddbc4`。专用 API 36 x86_64 模拟器在 1260×2800、480 dpi 下安装、冷启动并进入详情；采样率与 X/Y/Z 图例分开可见，曲线区域两帧间有 1,448 个像素变化，崩溃缓冲区为空。截图和设备回执只保存在本机被忽略的 `build/f01-p1c-static/draft-fixed-*`。ARM64 真机尚未测试这一补救包；模拟器传感器数值可能恒定，仍需真机验证实际读数。
+
+工作台新增通用 `read_stack_frame` 工具：接受异常栈中的完整类名、方法名、Java 行号，在工作区内定位对应 smali 方法和行号，并返回邻近代码与文件哈希，供下一步精确编辑。用上述**真实失败草稿**离线回放调用 `ReadoutActivity.onTick:234`，一次定位到 `smali/.../ReadoutActivity.smali:1391`，返回的片段包含重复的 `setContentView`。这证明定位工具能给出本例的关键证据，但尚未证明模型能独立完成后续修复；本轮不再消耗真实模型调用。
+
+此更新通过 216 项单元测试。新构建 `dist/Lazarus-Agent.exe` 的 SHA-256 为 `3e20fbba32b5627ce56c3d024afcb08362d7e88ca149f4ca53a43a22082db9d2`；无窗口便携自检退出码 0，1261 个环境文件哈希通过，内置 Java、ADB 和 Apktool 启动检查均为 0。原始回执在本机 `build/f01-p1c-static/portable-after-stack-frame.json`。旧构建的哈希和回执仅对应上一阶段，不能代替本次版本。
