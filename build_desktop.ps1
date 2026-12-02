@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$BuildOfflineKit,
     [string]$Sdk,
     [string]$ImageSdk,

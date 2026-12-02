@@ -17,6 +17,12 @@ PDF_NAME = "遗留软件复活智能体-F01方案候选.pdf"
 ARCHIVE_NAME = "重邮GGBond-F01-方案与源码候选.zip"
 OMIT_PREFIXES = (".github/", "old_apk/", "交付/", "build/", "dist/", "artifacts/")
 OMIT_FILES = {"AGENTS.md", ".gitignore"}
+FROZEN_RECEIPTS = {
+    "同源对照-v1-一次构建.json": "cb51bff1ad4ee32c64605cf007d8b937c6fb324eef3da97bfe21650429313269",
+    "同源对照-v1-Agent.json": "e1e75184e3192c88fc96f714395794d1abe6be070948c8824618a73f5d4aae62",
+    "同源对照-v2-一次构建.json": "77aeff87210151f37e7b49136dd41c61307620a4f4f93f4a280695633fd5e5fc",
+    "同源对照-v2-Agent.json": "f92a26f7ac37e377f786318dd1b82fa7dc0fcf5dbf4877f88735543b99364476",
+}
 
 
 def digest(data):
@@ -60,13 +66,24 @@ def build(output_dir):
     evidence = {
         "模拟器设备回执.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-device-receipt.json",
         "独立截图验收.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-visual.json",
+        "同源对照-v1-一次构建.json": ROOT / "build/f01-matched-feedback/one-build/receipt.json",
+        "同源对照-v1-Agent.json": ROOT / "build/f01-matched-feedback/agent/receipt.json",
+        "同源对照-v2-一次构建.json": ROOT / "build/f01-matched-feedback-v2/one-build/receipt.json",
+        "同源对照-v2-Agent.json": ROOT / "build/f01-matched-feedback-v2/agent/receipt.json",
+        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02.json",
+        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02.json",
     }
     for path in evidence.values():
         if not path.is_file():
             raise FileNotFoundError(path)
+    for name, expected in FROZEN_RECEIPTS.items():
+        if digest(evidence[name].read_bytes()) != expected:
+            raise ValueError("冻结的同源对照回执发生变化：" + name)
     if (metadata["emulator_device_receipt_sha256"] != digest(evidence["模拟器设备回执.json"].read_bytes())
-            or metadata["emulator_visual_report_sha256"] != digest(evidence["独立截图验收.json"].read_bytes())):
-        raise ValueError("方案 PDF 与模拟器复测回执不一致")
+            or metadata["emulator_visual_report_sha256"] != digest(evidence["独立截图验收.json"].read_bytes())
+            or metadata["portable_receipt_sha256"] != digest(evidence["便携环境验证.json"].read_bytes())
+            or metadata["exe_selftest_sha256"] != digest(evidence["桌面程序自检.json"].read_bytes())):
+        raise ValueError("方案 PDF 与设备或桌面复测回执不一致")
 
     instructions = ("# F01 方案与源码候选\n\n"
                     f"源码提交：{commit}\n\n"
@@ -77,7 +94,8 @@ def build(output_dir):
                     "本包不能单独启动桌面程序，也不是最终平台提交包。\n\n"
                     "模型探索性反馈案例与 P1B 冻结评测条件不同，不得合并计分。"
                     "Sensor Readout 只完成 Android 16 API 36 x86_64 模拟器复测；"
-                    "ARM64 真机、真实传感器读数、同条件对照、非开发者试用、最终视频与后台回执待补。\n\n"
+                    "ARM64 真机、真实传感器读数、通过的同条件对照、非开发者试用、最终视频与后台回执待补。"
+                    "本包提供两批同源对照失败回执；四次运行都未生成候选，不计为修复成功。\n\n"
                     "先核对 SHA256SUMS.txt，再阅读方案 PDF、docs/F01-交付验收清单.md 和"
                     "docs/validation/2026-12-02-sensor-flash-vision-loop.md。"
                     "自有可分发演示样本在源码/fixtures/field-route/。\n")
