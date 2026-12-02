@@ -40,10 +40,12 @@ def tool_definitions(device_available, web_available=False, vision_available=Fal
     tools = [
         _tool("list_files", "按 glob 列出 APK 工作区文件，每页 80 个", {"pattern": STRING, "offset": INTEGER}, []),
         _tool("search_text", "在代码和资源中搜索字面文本；smali 结果附所属方法，可用 read_method 定位；每页 30 个结果",
-              {"query": STRING, "pattern": STRING, "offset": INTEGER}, ["query"]),
+              {"query": STRING, "pattern": STRING, "offset": INTEGER, "path": STRING}, ["query"]),
         _tool("read_text", "读取代码或资源及 SHA-256，可分段读取",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
                "line_count": {"type":"integer","minimum":1,"maximum":180}}, ["path"]),
+        _tool("list_methods", "列出一个 smali 类的方法签名和行号；先选方法，再用 read_method 读取完整方法；每页 80 个",
+              {"path": STRING, "offset": INTEGER}, ["path"]),
         _tool("read_method", "按方法名或完整签名读取一个 smali 方法及文件哈希",
               {"path": STRING, "method": STRING}),
         _tool("read_stack_frame", "按 Java 崩溃栈的完整类名或唯一短类名、方法名和源码行号定位 smali 附近代码",
@@ -87,7 +89,7 @@ PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，
 通过文件列表、全文搜索、分段读取理解 APK 的 manifest、资源、smali 和 assets，再选择修改。
 需求没有预设类别。可以设计并实现当前需求需要的代码和资源改动，不局限于已有功能示例。
 先理解相关代码路径及调用关系，准确修改，不要用无关的外观改动替代用户要求的行为。
-局部需求优先搜索和 read_method 定位，不必通读整个类。获得足够证据后尽快修改并构建来验证假设。
+局部需求优先按文件搜索和 list_methods、read_method 定位，不必通读整个类或重复搜索已知文件。获得足够证据后尽快修改并构建来验证假设。
 用户给出 Java 异常栈中的类名、方法和行号时，优先核对预定位代码或用 read_stack_frame 查看，不要重复全文检索。
 如果已恢复草稿且异常栈定位到当前代码，先处理直接导致崩溃的调用，尽快构建并测试；其他问题根据新测试再改，避免反复搜索已定位的类。
 replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显示用的行号前缀。
@@ -171,7 +173,7 @@ class Session:
             return self.lookup(args["query"])
         if name == "read_runtime_evidence" and not args and self.tester:
             return self.tester.runtime_evidence()
-        if name in {"list_files", "search_text", "read_text", "read_method", "read_stack_frame", "replace_text", "replace_lines",
+        if name in {"list_files", "search_text", "read_text", "list_methods", "read_method", "read_stack_frame", "replace_text", "replace_lines",
                     "create_text_file", "restore_file"}:
             return getattr(self.workspace, name)(**args)
         if name == "build_apk" and not args:

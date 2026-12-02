@@ -89,13 +89,20 @@ class Workspace:
         return {"path": path, "sha256": sha, "total_lines": len(lines),
                 "content": content[:16000], "truncated": len(content)>16000}
 
-    def search_text(self, query, pattern="*", offset=0):
+    def search_text(self, query, pattern="*", offset=0, path=None):
         self._query(pattern, offset)
         if not isinstance(query, str) or not 1 <= len(query) <= 200:
             raise ValueError("请输入 1 至 200 字的搜索文本")
+        if path is not None:
+            scoped = self.path(path)
+            if not scoped.is_file() or not self.editable(path):
+                raise ValueError("单文件搜索路径不是可读取的代码或资源")
+            files = (scoped,)
+        else:
+            files = sorted(self.root.rglob("*"))
         hits = []
         scanned = 0
-        for file in sorted(self.root.rglob("*")):
+        for file in files:
             name = file.relative_to(self.root).as_posix()
             if not file.is_file() or not fnmatch.fnmatchcase(name, pattern) or not self.editable(name):
                 continue
@@ -121,6 +128,28 @@ class Workspace:
                     if len(hits) >= offset+31:
                         return {"hits": hits[offset:offset+30], "next_offset": offset+30, "scan_limited": False}
         return {"hits": hits[offset:offset+30], "next_offset": None, "scan_limited": scanned>12000}
+
+    def list_methods(self, path, offset=0):
+        """Return a bounded smali method outline before reading large bodies."""
+        self._query("*", offset)
+        if not isinstance(path, str) or not path.endswith(".smali") or not self.editable(path):
+            raise ValueError("请提供 APK 工作区内的 smali 文件路径")
+        _, text = self._text(path)
+        methods = []
+        current = None
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.startswith(".method "):
+                if current is not None:
+                    raise ValueError("smali 方法边界无效")
+                current = {"signature": line.split()[-1], "start_line": number}
+            elif line.startswith(".end method") and current is not None:
+                current["end_line"] = number
+                methods.append(current)
+                current = None
+        if current is not None:
+            raise ValueError("smali 方法边界无效")
+        return {"path": path, "total": len(methods), "methods": methods[offset:offset+80],
+                "next_offset": offset+80 if len(methods) > offset+80 else None}
 
     def read_method(self, path, method):
         if not isinstance(path, str) or not path.endswith(".smali") or not isinstance(method, str) or not 1 <= len(method) <= 250:

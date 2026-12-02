@@ -61,6 +61,29 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(hits[0]["method"], "onCreate()V")
         self.assertEqual(hits[0]["line"], 3)
 
+    def test_single_file_search_and_method_outline_navigate_without_full_class_read(self):
+        first = "smali/example/Screen.smali"
+        second = "smali/example/Other.smali"
+        self.ws.create_text_file(first, ".class public Lexample/Screen;\n"
+                                 ".method public onCreate()V\n"
+                                 "    const-string v0, \"samplerate\"\n"
+                                 "    return-void\n.end method\n"
+                                 ".method public onTick()V\n"
+                                 "    return-void\n.end method\n")
+        self.ws.create_text_file(second, ".method public other()V\n"
+                                 "    const-string v0, \"samplerate\"\n.end method\n")
+        scoped = self.ws.search_text("samplerate", path=first)
+        self.assertEqual([row["path"] for row in scoped["hits"]], [first])
+        methods = self.ws.list_methods(first)
+        self.assertEqual([row["signature"] for row in methods["methods"]],
+                         ["onCreate()V", "onTick()V"])
+        self.assertEqual(methods["methods"][0]["start_line"], 2)
+        self.assertEqual(methods["methods"][0]["end_line"], 5)
+        self.assertNotIn("content", methods)
+        self.assertIn("list_methods", {row["function"]["name"] for row in tool_definitions(False)})
+        with self.assertRaises(ValueError):
+            self.ws.search_text("samplerate", path="../secret.smali")
+
     def test_crash_stack_frame_locates_method_and_allows_immediate_edit(self):
         path = "smali_classes2/de/onyxbits/sensorreadout/ReadoutActivity.smali"
         self.ws.create_text_file(path, ".class public Lde/onyxbits/sensorreadout/ReadoutActivity;\n"
