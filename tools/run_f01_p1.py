@@ -2,7 +2,6 @@
 from argparse import ArgumentParser
 from contextlib import nullcontext
 from datetime import datetime, timezone
-from functools import partial
 import json
 from pathlib import Path
 import sys
@@ -42,6 +41,17 @@ def write_json(path, value):
 def digest(path):
     from agent_workspace import digest_file
     return digest_file(path)
+
+
+def with_recorded_usage(request, recorder):
+    """Keep the session budget observer while recording benchmark usage."""
+    def call(*args, observe_usage=None, **kwargs):
+        def both(usage, model, fingerprint):
+            if observe_usage is not None:
+                observe_usage(usage, model, fingerprint)
+            recorder(usage, model, fingerprint)
+        return request(*args, observe_usage=both, **kwargs)
+    return call
 
 
 def plan(raw_steps):
@@ -143,7 +153,7 @@ def run_trial(case, mode, repeat, api, output, device, config):
                 dispatch,
                 patch.object(feature_agent.Session, "start_build", track_build),
                 patch.object(auto_translation, "get_config", return_value=config),
-                patch.object(feature_agent, "_request", partial(feature_agent._request, observe_usage=usage)),
+                patch.object(feature_agent, "_request", with_recorded_usage(feature_agent._request, usage)),
             ):
                 result = feature_agent.run(
                     source, artifact, TOOLS, api, source_hash, case["request"], config, progress,
