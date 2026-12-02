@@ -49,9 +49,10 @@ def build(output):
     device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json"
     portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r3.json"
     exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r3.json"
+    desktop_smoke = ROOT / "build/f01-r3-desktop-smoke-verified.json"
     test_report = ROOT / "build/f01-pytest-2026-12-02-r4.xml"
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
-                 portable_receipt, exe_selftest, test_report):
+                 portable_receipt, exe_selftest, desktop_smoke, test_report):
         if not path.is_file():
             raise FileNotFoundError(path)
     exe_hash, env_hash, candidate_hash = map(sha256, (exe, env_manifest, candidate))
@@ -67,6 +68,7 @@ def build(output):
     device = json.loads(device_receipt.read_text(encoding="utf-8"))
     portable = json.loads(portable_receipt.read_text(encoding="utf-8"))
     selftest = json.loads(exe_selftest.read_text(encoding="utf-8"))
+    smoke = json.loads(desktop_smoke.read_text(encoding="utf-8"))
     if (not visual["passed"] or visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] != 52
             or visual["curve"]["changed_blue_pixels"] != 719
             or device["api"]["stdout"].strip() != "36"
@@ -79,6 +81,14 @@ def build(output):
             or any(portable["tool_exits"].get(name) != 0 for name in ("java", "adb", "apktool"))
             or "list_methods" not in selftest["agent_tools"]):
         raise ValueError("Desktop or portable self-test evidence no longer matches the proposal")
+    if (smoke.get("exe_sha256") != exe_hash
+            or smoke.get("window_title_observed") != "Lazarus Agent"
+            or not all(smoke.get(key) for key in (
+                "backend_ready", "index_ready", "editing_ready", "api36_ready",
+                "bundled_webview_profile_created", "server_shutdown_logged",
+                "task_owned_processes_and_listening_port_cleared"))
+            or smoke.get("visual_layout_verified") is not False):
+        raise ValueError("桌面受控启动回执与当前候选或证据边界不一致")
     suites = ET.parse(test_report).getroot().find("testsuite")
     if suites is None or (int(suites.get("tests", "0")) != 236 or
                           any(int(suites.get(key, "0")) for key in ("failures", "errors", "skipped"))):
@@ -161,7 +171,7 @@ def build(output):
         ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 719 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
-    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。236 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
+    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。236 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。受控启动还确认本地工作台响应、原生窗口建立和退出清理；尚未验收窗口画面与实际点击。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
@@ -203,6 +213,7 @@ def build(output):
                 "emulator_device_receipt_sha256": sha256(device_receipt),
                 "portable_receipt_sha256": sha256(portable_receipt),
                 "exe_selftest_sha256": sha256(exe_selftest),
+                "desktop_smoke_sha256": sha256(desktop_smoke),
                 "unit_test_report_sha256": sha256(test_report),
                 "status": "submission-draft; physical ARM64 and final video pending"}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",

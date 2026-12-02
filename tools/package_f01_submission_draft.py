@@ -76,6 +76,7 @@ def build(output_dir):
         "同源试验-v4-Agent.json": ROOT / "build/f01-matched-feedback-v4/agent/receipt.json",
         "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02-r3.json",
         "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02-r3.json",
+        "桌面受控启动.json": ROOT / "build/f01-r3-desktop-smoke-verified.json",
         "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02-r4.xml",
     }
     for path in evidence.values():
@@ -88,18 +89,20 @@ def build(output_dir):
             or metadata["emulator_visual_report_sha256"] != digest(evidence["独立截图验收.json"].read_bytes())
             or metadata["portable_receipt_sha256"] != digest(evidence["便携环境验证.json"].read_bytes())
             or metadata["exe_selftest_sha256"] != digest(evidence["桌面程序自检.json"].read_bytes())
+            or metadata["desktop_smoke_sha256"] != digest(evidence["桌面受控启动.json"].read_bytes())
             or metadata["unit_test_report_sha256"] != digest(evidence["单元测试.xml"].read_bytes())):
         raise ValueError("方案 PDF 与设备或桌面复测回执不一致")
 
     instructions = ("# F01 方案与源码候选\n\n"
                     f"源码提交：{commit}\n\n"
-                    "本压缩包包含当前方案、Git 跟踪的源码与评测记录，以及最新模拟器回执。"
+                    "本压缩包包含当前方案、Git 跟踪的源码与评测记录，以及模拟器与桌面启动回执。"
                     "不包含第三方 APK、私有设备截图、模型密钥、签名私钥、用户数据、CI/Actions 或 Windows 运行环境。\n\n"
                     "当前桌面 EXE 另在完整 dist 目录中；必须连同 dist/env 复制才可迁移。"
                     f"EXE SHA-256：{exe_hash}。环境清单 SHA-256：{env_hash}。"
                     "本包不能单独启动桌面程序，也不是最终平台提交包。\n\n"
                     "模型探索性反馈案例与 P1B 冻结评测条件不同，不得合并计分。"
                     "Sensor Readout 只完成 Android 16 API 36 x86_64 模拟器复测；"
+                    "本次 EXE 受控启动确认本地服务、原生窗口及退出清理，未验收窗口画面和实际点击。"
                     "ARM64 真机、真实传感器读数、通过的同条件对照、非开发者试用、最终视频与后台回执待补。"
                     "本包提供四批同源试验失败回执；v1/v2 四次运行和 v3/v4 Agent 均未生成候选，"
                     "v3/v4 对照组按预注册规则未运行，不计为修复成功。\n\n"
