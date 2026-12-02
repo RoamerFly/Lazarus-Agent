@@ -3,12 +3,14 @@ from argparse import ArgumentParser
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_VIDEO = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/界面操作-精剪-v0.6.31.mp4"
-DEFAULT_OUTPUT = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-其他材料视频候选-v0.6.31.zip"
+MAX_BYTES = 200_000_000
 
 
 def digest(path):
@@ -19,11 +21,39 @@ def digest(path):
     return h.hexdigest()
 
 
+def default_output(video):
+    return ROOT / "交付/2026-12-03-当前版候选" / (
+        f"重邮GGBond-F01-其他材料视频候选-v0.6.31-{digest(video)[:12]}.zip")
+
+
+def inspect_video(video):
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise RuntimeError("需要 ffprobe 核对 H.264、分辨率和时长")
+    proc = subprocess.run([ffprobe, "-v", "error", "-show_entries",
+                           "format=duration,size:stream=codec_name,codec_type,width,height",
+                           "-of", "json", str(video)], capture_output=True, text=True,
+                          timeout=30, check=True)
+    data = json.loads(proc.stdout)
+    streams = [row for row in data["streams"] if row.get("codec_type") == "video"]
+    if len(streams) != 1:
+        raise ValueError("演示视频应恰好包含一路视频流")
+    stream = streams[0]
+    width, height = int(stream["width"]), int(stream["height"])
+    duration = float(data["format"]["duration"])
+    if (stream["codec_name"] != "h264" or min(width, height) < 720 or
+            not 0 < duration <= 120 or video.stat().st_size > MAX_BYTES):
+        raise ValueError("演示视频须为 H.264、短边至少 720、原则上不超过 2 分钟及 200 MB")
+    return {"codec": "h264", "width": width, "height": height,
+            "duration_seconds": duration, "size_bytes": video.stat().st_size}
+
+
 def package(video, output):
     if video.suffix.lower() != ".mp4" or not video.is_file():
         raise ValueError("Expected an existing MP4 video")
-    if video.stat().st_size > 100 * 1024 * 1024:
-        raise ValueError("Optional video candidate exceeds the conservative 100 MB limit")
+    if output.exists() or output.with_suffix(".json").exists():
+        raise FileExistsError("保留已生成的视频候选；请改用新输出路径")
+    inspected = inspect_video(video)
     with video.open("rb") as stream:
         header = stream.read(12)
     if header[4:8] != b"ftyp":
@@ -39,6 +69,7 @@ def package(video, output):
     manifest = {"role": "optional-other-materials-candidate; not submitted",
                 "video_sha256": digest(video), "zip_sha256": digest(output),
                 "zip_size_bytes": output.stat().st_size,
+                "video_technical_check": inspected,
                 "video_source": str(video), "video_archive_name": "重邮GGBond-F01-工作台演示.mp4"}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
@@ -48,6 +79,6 @@ def package(video, output):
 if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("--video", type=Path, default=DEFAULT_VIDEO)
-    cli.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    cli.add_argument("--output", type=Path)
     args = cli.parse_args()
-    package(args.video, args.output)
+    package(args.video, args.output or default_output(args.video))
