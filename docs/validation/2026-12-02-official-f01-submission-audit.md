@@ -25,3 +25,5 @@
 2026-12-03 后续：本机重建 v0.6.31 EXE，更新同版页面操作录像及可选视频 ZIP，并将不含 Android SDK/镜像的 Windows ZIP 发布为[GitHub 预发布候选](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.31-rc1)，详见[同版公开包与录像复核](2026-12-03-public-windows-v0.6.31.md)。旧 r9 四页方案 PDF 的程序哈希已过期，不能直接当作 v0.6.31 的正式支撑文件；官方 DOCX、登录后提交和服务端回执仍未取得。
 
 2026-12-03 同版材料更新：以当前 EXE、公开试用包、工作台导出 APK、独立模拟器回执及历史 P1B 原始聚合结果重新生成四页[方案候选 PDF](../../交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31.pdf)。生成器逐一校验关键哈希，并将本版离线规则演示与历史 Flash 反馈续修分开表述。此 PDF 仍是支撑材料，不是限制下载的官方 DOCX；没有生成正式申报 ZIP，也没有上传回执。
+
+同一 PDF 与同版演示视频 ZIP 已附在[Windows 公开预发布版](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.31-rc1)供评审预览，远端资产的大小及摘要与本机一致；不将 GitHub 附件当作赛事平台已提交。
