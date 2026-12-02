@@ -509,7 +509,10 @@ def _loop(session, messages, definitions, config, progress):
                     raise ValueError("本轮已结束或工具不存在")
                 args = _arguments(call)
                 progress("调用工具 · " + name)
-                value = session.dispatch(name, args)
+                value = (_visible_read_reference(session, messages, args)
+                         if name == "read_text" else None)
+                if value is None:
+                    value = session.dispatch(name, args)
                 if name == "capture_screen":
                     image_url = value.pop("image_data_url", None)
                     if not image_url:
@@ -545,6 +548,41 @@ def _loop(session, messages, definitions, config, progress):
                 and session.change_identity(session.changes()) != session.focus_start_changes):
             _checkpoint_build(session, messages, config, progress, "崩溃定点编辑")
     raise ModelToolError("本轮达到执行上限，分析和工具记录已保存")
+
+
+def _visible_read_reference(session, messages, args):
+    """Avoid charging the model again for unchanged lines still in its context."""
+    if not isinstance(args, dict) or set(args) - {"path", "start_line", "line_count"}:
+        return None
+    path, start, count = args.get("path"), args.get("start_line", 1), args.get("line_count", 100)
+    if not isinstance(path, str) or type(start) is not int or type(count) is not int:
+        return None
+    requested_end = start + count - 1
+    for previous in reversed(session.trace):
+        if previous.get("tool") != "read_text" or not previous.get("ok"):
+            continue
+        earlier = previous.get("arguments") or {}
+        result = previous.get("result") or {}
+        first, amount = earlier.get("start_line", 1), earlier.get("line_count", 100)
+        total_lines = result.get("total_lines")
+        if (earlier.get("path") != path or type(first) is not int or type(amount) is not int
+                or type(total_lines) is not int or result.get("truncated") or not result.get("content")
+                or start > total_lines
+                or not (first <= start and min(requested_end, total_lines)
+                        <= min(first + amount - 1, total_lines))):
+            continue
+        full_evidence = json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+        if not any(row.get("role") == "tool" and row.get("content") == full_evidence
+                   for row in messages):
+            continue
+        current = session.workspace.read_text(path, start, count)
+        if current["sha256"] == result.get("sha256"):
+            return {"path": path, "sha256": current["sha256"],
+                    "total_lines": current["total_lines"], "content": "",
+                    "reused_visible_range": [first, min(first + amount - 1, current["total_lines"])],
+                    "note": "这些行的完整内容仍在上方工具结果中；请使用已返回的内容。"}
+        return None
+    return None
 
 
 def _checkpoint_build(session, messages, config, progress, reason):

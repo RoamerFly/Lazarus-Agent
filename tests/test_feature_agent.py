@@ -3,11 +3,12 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, run, tool_definitions
+from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, _visible_read_reference, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -33,6 +34,25 @@ class WorkspaceTests(unittest.TestCase):
             self.ws.replace_text("AndroidManifest.xml", row["sha256"], "<manifest />", "<manifest/>")
         self.ws.restore_file("AndroidManifest.xml")
         self.assertEqual(self.ws.changes(), [])
+
+    def test_read_reference_requires_visible_unchanged_coverage(self):
+        path = self.root / "AndroidManifest.xml"
+        path.write_text("one\ntwo\nthree\nfour\n", encoding="utf-8")
+        original = self.ws.read_text(path.name, 1, 4)
+        earlier = {"tool": "read_text", "arguments": {"path": path.name,
+                   "start_line": 1, "line_count": 4}, "ok": True, "result": original}
+        visible = [{"role": "tool", "content": json.dumps({"ok": True, "result": original},
+                                                       ensure_ascii=False)}]
+        session = SimpleNamespace(trace=[earlier], workspace=self.ws)
+        request = {"path": path.name, "start_line": 2, "line_count": 2}
+        reused = _visible_read_reference(session, visible, request)
+        self.assertEqual(reused["reused_visible_range"], [1, 4])
+        self.assertEqual(reused["content"], "")
+        self.assertIsNotNone(_visible_read_reference(session, visible,
+                                                     {"path": path.name, "line_count": 100}))
+        self.assertIsNone(_visible_read_reference(session, [], request))
+        path.write_text("one\nchanged\nthree\nfour\n", encoding="utf-8")
+        self.assertIsNone(_visible_read_reference(session, visible, request))
 
     def test_sliced_edits_preserve_windows_line_endings(self):
         path = self.root / "AndroidManifest.xml"
