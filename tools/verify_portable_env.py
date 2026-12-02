@@ -11,6 +11,10 @@ import tempfile
 def verify(folder, receipt):
     folder = folder.resolve()
     errors = []
+    exe_digest = hashlib.sha256()
+    with (folder/'Lazarus-Agent.exe').open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024*1024), b''):
+            exe_digest.update(chunk)
     manifest = json.loads((folder/'env/manifest.json').read_text(encoding='utf-8'))
     for item in manifest['files']:
         path = folder/'env'/item['path']
@@ -50,7 +54,8 @@ def verify(folder, receipt):
             checks[name] = tool.returncode
             if tool.returncode:
                 raise RuntimeError('Bundled tool failed: '+name)
-    result = {'files_verified': len(manifest['files']), 'env_bytes': manifest['bytes'],
+    result = {'exe_sha256': exe_digest.hexdigest(),
+              'files_verified': len(manifest['files']), 'env_bytes': manifest['bytes'],
               'apis': manifest['apis'], 'self_test_exit': 0, 'tool_exits': checks,
               'developer_path_removed': True, 'environment': payload['environment']}
     receipt.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')

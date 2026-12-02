@@ -22,6 +22,7 @@ FROZEN_RECEIPTS = {
     "同源对照-v1-Agent.json": "e1e75184e3192c88fc96f714395794d1abe6be070948c8824618a73f5d4aae62",
     "同源对照-v2-一次构建.json": "77aeff87210151f37e7b49136dd41c61307620a4f4f93f4a280695633fd5e5fc",
     "同源对照-v2-Agent.json": "f92a26f7ac37e377f786318dd1b82fa7dc0fcf5dbf4877f88735543b99364476",
+    "同源试验-v3-Agent.json": "401625ab993a4d4d252ed0280495c42af1e4a23fb8d1d912921f2f9719c2791a",
 }
 
 
@@ -70,8 +71,10 @@ def build(output_dir):
         "同源对照-v1-Agent.json": ROOT / "build/f01-matched-feedback/agent/receipt.json",
         "同源对照-v2-一次构建.json": ROOT / "build/f01-matched-feedback-v2/one-build/receipt.json",
         "同源对照-v2-Agent.json": ROOT / "build/f01-matched-feedback-v2/agent/receipt.json",
+        "同源试验-v3-Agent.json": ROOT / "build/f01-matched-feedback-v3/agent/receipt.json",
         "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02.json",
         "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02.json",
+        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02.xml",
     }
     for path in evidence.values():
         if not path.is_file():
@@ -82,7 +85,8 @@ def build(output_dir):
     if (metadata["emulator_device_receipt_sha256"] != digest(evidence["模拟器设备回执.json"].read_bytes())
             or metadata["emulator_visual_report_sha256"] != digest(evidence["独立截图验收.json"].read_bytes())
             or metadata["portable_receipt_sha256"] != digest(evidence["便携环境验证.json"].read_bytes())
-            or metadata["exe_selftest_sha256"] != digest(evidence["桌面程序自检.json"].read_bytes())):
+            or metadata["exe_selftest_sha256"] != digest(evidence["桌面程序自检.json"].read_bytes())
+            or metadata["unit_test_report_sha256"] != digest(evidence["单元测试.xml"].read_bytes())):
         raise ValueError("方案 PDF 与设备或桌面复测回执不一致")
 
     instructions = ("# F01 方案与源码候选\n\n"
@@ -95,7 +99,8 @@ def build(output_dir):
                     "模型探索性反馈案例与 P1B 冻结评测条件不同，不得合并计分。"
                     "Sensor Readout 只完成 Android 16 API 36 x86_64 模拟器复测；"
                     "ARM64 真机、真实传感器读数、通过的同条件对照、非开发者试用、最终视频与后台回执待补。"
-                    "本包提供两批同源对照失败回执；四次运行都未生成候选，不计为修复成功。\n\n"
+                    "本包提供三批同源试验失败回执；v1/v2 四次运行和 v3 Agent 均未生成候选，"
+                    "v3 对照组按预注册规则未运行，不计为修复成功。\n\n"
                     "先核对 SHA256SUMS.txt，再阅读方案 PDF、docs/F01-交付验收清单.md 和"
                     "docs/validation/2026-12-02-sensor-flash-vision-loop.md。"
                     "自有可分发演示样本在源码/fixtures/field-route/。\n")

@@ -74,6 +74,8 @@ class WorkspaceTests(unittest.TestCase):
                                  "    const-string v0, \"samplerate\"\n.end method\n")
         scoped = self.ws.search_text("samplerate", path=first)
         self.assertEqual([row["path"] for row in scoped["hits"]], [first])
+        directory = self.ws.search_text("samplerate", path="smali/example")
+        self.assertEqual({row["path"] for row in directory["hits"]}, {first, second})
         methods = self.ws.list_methods(first)
         self.assertEqual([row["signature"] for row in methods["methods"]],
                          ["onCreate()V", "onTick()V"])
@@ -83,6 +85,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("list_methods", {row["function"]["name"] for row in tool_definitions(False)})
         with self.assertRaises(ValueError):
             self.ws.search_text("samplerate", path="../secret.smali")
+        (self.root / "private").mkdir()
+        (self.root / "private" / "secret.txt").write_text("samplerate", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.ws.search_text("samplerate", path="private")
 
     def test_crash_stack_frame_locates_method_and_allows_immediate_edit(self):
         path = "smali_classes2/de/onyxbits/sensorreadout/ReadoutActivity.smali"
@@ -414,6 +420,32 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("预算剩余约 40 tokens", seen[2])
         self.assertEqual(seen[2].count("预算剩余"), 2)
         self.assertEqual(session.outcome["outcome"], "analysis")
+
+    def test_device_tools_are_advertised_only_when_candidate_is_ready(self):
+        for state, expected in (("unbuilt", set()), ("built", {"test_apk"}),
+                                ("installed", {"test_apk", "device_action", "capture_screen"})):
+            session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                              Path("tools"), 36, {}, lambda _: None, object())
+            if state != "unbuilt":
+                _ = session.workspace
+                session.artifact = self.root / "candidate.apk"
+                session.built_revision = 0
+                session.build_report = {"sha256": "candidate-hash"}
+            if state == "installed":
+                session.device_report = {"installed_sha256": "candidate-hash"}
+
+            def model(url, payload, key, **kwargs):
+                names = {row["function"]["name"] for row in payload["tools"]}
+                self.assertEqual(names & {"test_apk", "device_action", "capture_screen"}, expected)
+                return {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "finish-" + state, "function": {"name": "finish", "arguments": json.dumps(
+                        {"outcome": "analysis", "summary": "检查工具阶段"})}}]}
+
+            with patch("feature_agent._request", side_effect=model):
+                _loop(session, [{"role": "system", "content": "rules"},
+                                {"role": "user", "content": "fix arbitrary app"}],
+                      tool_definitions(True, vision_available=True),
+                      {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
 
     def test_large_read_cycles_compact_before_model_budget_is_consumed(self):
         from model_feedback import text_context_size

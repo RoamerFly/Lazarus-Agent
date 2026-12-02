@@ -95,9 +95,13 @@ class Workspace:
             raise ValueError("请输入 1 至 200 字的搜索文本")
         if path is not None:
             scoped = self.path(path)
-            if not scoped.is_file() or not self.editable(path):
-                raise ValueError("单文件搜索路径不是可读取的代码或资源")
-            files = (scoped,)
+            if scoped.is_file() and self.editable(path):
+                files = (scoped,)
+            elif scoped.is_dir() and (PurePosixPath(path).parts[0] in {"res", "assets", "smali"}
+                                      or PurePosixPath(path).parts[0].startswith("smali_classes")):
+                files = sorted(scoped.rglob("*"))
+            else:
+                raise ValueError("搜索路径必须是可读取的代码/资源文件或目录")
         else:
             files = sorted(self.root.rglob("*"))
         hits = []

@@ -39,7 +39,7 @@ INTEGER = {"type": "integer"}
 def tool_definitions(device_available, web_available=False, vision_available=False):
     tools = [
         _tool("list_files", "按 glob 列出 APK 工作区文件，每页 80 个", {"pattern": STRING, "offset": INTEGER}, []),
-        _tool("search_text", "在代码和资源中搜索字面文本；smali 结果附所属方法，可用 read_method 定位；每页 30 个结果",
+        _tool("search_text", "在代码和资源中搜索字面文本；path 可选单文件或目录；smali 结果附所属方法；每页 30 个结果",
               {"query": STRING, "pattern": STRING, "offset": INTEGER, "path": STRING}, ["query"]),
         _tool("read_text", "读取代码或资源及 SHA-256，可分段读取",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
@@ -436,6 +436,13 @@ def _loop(session, messages, definitions, config, progress):
         focused = session.focused_stack and not session.scope_expanded and session.build_count == 0
         offered = ([tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
                    + [EXPAND_SCOPE_TOOL]) if focused else definitions
+        built_current = (session.artifact is not None and session._workspace is not None and
+                         session.built_revision == session._workspace.revision)
+        installed_current = (built_current and session.device_report is not None and
+                             session.device_report.get("installed_sha256") == (session.build_report or {}).get("sha256"))
+        unavailable = (set() if built_current else {"test_apk"}) | (
+            set() if installed_current else {"device_action", "capture_screen"})
+        offered = [tool for tool in offered if tool["function"]["name"] not in unavailable]
         allowed = {tool["function"]["name"] for tool in offered}
         if not focused and messages[0]["content"] == FOCUSED_PROMPT:
             messages[0]["content"] = PROMPT
