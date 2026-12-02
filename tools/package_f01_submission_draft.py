@@ -65,16 +65,16 @@ def build(output_dir):
         raise ValueError("方案 PDF 与当前桌面候选不一致")
 
     evidence = {
-        "模拟器设备回执.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-device-receipt.json",
-        "独立截图验收.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-visual.json",
+        "模拟器设备回执.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json",
+        "独立截图验收.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-visual.json",
         "同源对照-v1-一次构建.json": ROOT / "build/f01-matched-feedback/one-build/receipt.json",
         "同源对照-v1-Agent.json": ROOT / "build/f01-matched-feedback/agent/receipt.json",
         "同源对照-v2-一次构建.json": ROOT / "build/f01-matched-feedback-v2/one-build/receipt.json",
         "同源对照-v2-Agent.json": ROOT / "build/f01-matched-feedback-v2/agent/receipt.json",
         "同源试验-v3-Agent.json": ROOT / "build/f01-matched-feedback-v3/agent/receipt.json",
-        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02.json",
-        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02.json",
-        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02.xml",
+        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02-r2.json",
+        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02-r2.json",
+        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02-r2.xml",
     }
     for path in evidence.values():
         if not path.is_file():
