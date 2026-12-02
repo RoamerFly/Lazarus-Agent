@@ -344,6 +344,13 @@ class WorkspaceTests(unittest.TestCase):
         messages = [{"role": "system", "content": "rules"},
                     {"role": "user", "content": [{"type": "text", "text": "fix layout"},
                                                  {"type": "image_url", "image_url": {"url": "data:image/png;base64,a"}}]}]
+        for number in range(2):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": "read_text", "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": "result"}])
+        _compact_history(messages, [])
+        self.assertIsInstance(messages[1]["content"], list)
+        messages = messages[:2]
         for number in range(12):
             messages.extend([{"role": "assistant", "content": None,
                               "tool_calls": [{"id": str(number), "function": {"name": "read_text", "arguments": "{}"}}]},
@@ -351,9 +358,42 @@ class WorkspaceTests(unittest.TestCase):
         _compact_history(messages, [{"tool": "read_text", "arguments": {"path": "res/layout/a.xml"}, "ok": True}])
         self.assertIsInstance(messages[1]["content"], str)
         self.assertIn("此前工具证据摘要", messages[2]["content"])
-        self.assertEqual(len(messages), 15)
-        self.assertEqual(messages[3]["tool_calls"][0]["id"], "6")
+        self.assertEqual(len(messages), 7)
+        self.assertEqual(messages[3]["tool_calls"][0]["id"], "10")
         self.assertEqual(messages[-1]["tool_call_id"], "11")
+
+    def test_large_read_cycles_compact_before_model_budget_is_consumed(self):
+        from model_feedback import text_context_size
+
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        seen_sizes = []
+
+        def model(url, payload, key, **kwargs):
+            seen_sizes.append(text_context_size(payload["messages"]))
+            number = len(seen_sizes)
+            name = "finish" if number == 7 else "read_text"
+            arguments = ({"outcome": "analysis", "summary": "已完成分析"} if name == "finish"
+                         else {"path": "smali/example/Screen.smali", "start_line": 1, "line_count": 100})
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(number), "function": {"name": name,
+                                               "arguments": json.dumps(arguments)}}]}
+
+        def dispatch(name, arguments):
+            if name == "finish":
+                return session.finish(**arguments)
+            return {"path": arguments["path"], "sha256": "a" * 64,
+                    "content": "sample line\n" * 600}
+
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": "fix arbitrary APK behavior"}]
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "dispatch", side_effect=dispatch)):
+            _loop(session, messages, tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "analysis")
+        self.assertLess(max(seen_sizes), 26_000)
+        self.assertEqual(len(seen_sizes), 7)
 
     def test_failed_run_draft_replays_only_hash_matched_edits(self):
         before, after = b"<manifest/>", b"<manifest />"
