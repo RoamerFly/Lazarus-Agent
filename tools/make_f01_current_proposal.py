@@ -166,15 +166,16 @@ def build(output):
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
     section("使用与迁移", "Windows 桌面程序导入 APK 后选择 Android 版本，离线兼容规则可在不启用模型时使用；复杂需求需配置兼容模型接口。便携目录随附 Java、Android SDK、Apktool 与 WebView2 依赖，模拟器镜像和工具体积较大。用户应保留完整 dist/env 目录并按运行设备准备磁盘与加速能力。模拟器实测范围为 API 36 x86_64；只含 ARM 原生库的应用需相应 ARM 环境。")
-    section("评审复核入口", "公开源码提供任务协议、独立验收器、失败记录和差异审查。团队自制样本可随包提供；第三方 Sensor Readout APK 与私有设备日志只用于本机复测，许可核清前不放入公开交付包。评委可分别核对程序哈希、输入与候选哈希、模拟器安装行为和固定评测分母。")
+    section("评审复核入口", "公开源码提供任务协议、独立验收器、失败记录和差异审查。团队自制样本可随包提供；第三方 Sensor Readout APK 与私有设备日志只用于本机复测，许可核清前不放入公开交付包。评委可分别核对程序哈希、输入与候选哈希、模拟器安装行为和固定评测分母。官方 F01 评分权重为场景 30%、创新 35%、实施 20%、团队 15%。")
+    section("官方提交格式", "官网 F01 提交页将“申报书及支撑材料”列为必填压缩包，提示包内仅含 Word、PDF、JPG；“其他材料”用于视频、PPT。正式 DOCX 申报书模板仅限审核通过的报名队伍下载，当前尚未取得。此四页 PDF 是支撑方案候选，含源码与 JSON 的独立复核 ZIP 不能直接作为该必填栏位上传；最终以登录后的实际校验为准。")
     table(["下一步", "完成凭据"], [
         ["Android 16 ARM64 真机", "重连并授权后，验证同一候选的安装、详情页与真实传感器读数"],
         ["同条件模型对照", "三批均未出包，v3 未运行对照组；需在新任务冻结成功标准后再验证"],
         ["非开发者试用", "实际试用人的步骤、耗时、卡点与求助；当前未取得"],
-        ["最终同版交付", "从冻结源码重建 EXE，重录实际操作视频，更新 PDF 和哈希清单，登录后台核对字段并保留提交回执"],
+        ["最终同版交付", "按官方 DOCX 模板填报并另打仅含合规格式的申报 ZIP；重录同版视频，登录后台核对并留回执"],
     ], [CONTENT * .37, CONTENT * .63])
     section("试点与团队", "先在有修改授权的非生产离线应用做小范围试点，固定关键操作和数据备份/回退流程，再比较人工维护与智能体辅助的总成本。参赛队伍重邮GGBond，成员刘飞扬，单位重庆邮电大学；研发与材料整理使用 AI 辅助，开源工具与模型服务为外部依赖。")
-    story.append(p('源码：<a href="https://github.com/RoamerFly/Lazarus-Agent" color="#076d69">RoamerFly/Lazarus-Agent</a>　赛事：<a href="https://wangxinbei.taiji.com.cn/tracks" color="#076d69">网信杯 F01 赛道</a>', small))
+    story.append(p('源码：<a href="https://github.com/RoamerFly/Lazarus-Agent" color="#076d69">RoamerFly/Lazarus-Agent</a>　赛事：<a href="https://wangxinbei.taiji.com.cn/track/36" color="#076d69">网信杯 F01 赛道</a>', small))
 
     def decorate(canvas, doc):
         canvas.saveState()
