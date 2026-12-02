@@ -133,6 +133,15 @@ def output(proc):
     return (proc.stdout+proc.stderr).decode("utf-8","replace").strip()
 
 
+def focused_package(windows):
+    match = re.search(r"(?m)^\s*mCurrentFocus=Window\{[^\r\n}]*?\bu\d+\s+([\w.]+)/", windows)
+    return match.group(1) if match else None
+
+
+def old_target_warning(windows):
+    return bool(re.search(r"(?m)^\s*mCurrentFocus=Window\{[^\r\n}]*?\bu\d+\s+DeprecatedTargetSdkVersionDialog\}", windows))
+
+
 def shell(serial,*parts,timeout=30):
     proc=invoke([ADB,"-s",serial,"shell",*parts],timeout)
     if proc.returncode:
@@ -275,7 +284,18 @@ class Device:
             if proc.returncode==0:
                 # am start may succeed while the permission controller or launcher owns the window.
                 time.sleep(1)
-                windows=invoke([ADB,"-s",self.serial,"shell","dumpsys","window","displays"],15)
-                focus=re.search(r"(?m)^\s*mCurrentFocus=Window\{[^\r\n}]*?\bu\d+\s+([\w.]+)/",output(windows))
-                result["launch"]["focused_package"]=focus.group(1) if focus else None
+                windows=output(invoke([ADB,"-s",self.serial,"shell","dumpsys","window","displays"],15))
+                if old_target_warning(windows):
+                    # Android 16 can show this one-time OS compatibility warning
+                    # over an otherwise running app. Back dismisses it without
+                    # granting permissions or changing the app's data.
+                    dismissed=invoke([ADB,"-s",self.serial,"shell","input","keyevent","4"],10)
+                    if dismissed.returncode==0:
+                        result["launch"]["system_warning_dismissed"]="DeprecatedTargetSdkVersionDialog"
+                        for _ in range(4):
+                            time.sleep(.5)
+                            windows=output(invoke([ADB,"-s",self.serial,"shell","dumpsys","window","displays"],15))
+                            if not old_target_warning(windows):
+                                break
+                result["launch"]["focused_package"]=focused_package(windows)
         return result

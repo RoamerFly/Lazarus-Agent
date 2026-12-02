@@ -47,12 +47,16 @@ def build(output):
     cohort = ROOT / "docs/validation/f01-p1b/results.json"
     visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-visual.json"
     device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-device-receipt.json"
-    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-03-r6.json"
-    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-03-r6.json"
-    desktop_smoke = ROOT / "build/f01-r6-desktop-smoke.json"
-    test_report = ROOT / "build/f01-pytest-2026-12-03-r6.xml"
+    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-03-r8.json"
+    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-03-r8.json"
+    desktop_smoke = ROOT / "build/f01-r8-desktop-smoke.json"
+    test_report = ROOT / "build/f01-pytest-2026-12-03-r8.xml"
+    offline_candidate = ROOT / "build/f01-r8-ui-flow/exported.apk"
+    offline_ui = ROOT / "build/f01-r8-ui-flow/receipt.json"
+    offline_functional = ROOT / "build/f01-r8-functional-probe-v2/receipt.json"
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
-                 portable_receipt, exe_selftest, desktop_smoke, test_report):
+                 portable_receipt, exe_selftest, desktop_smoke, test_report,
+                 offline_candidate, offline_ui, offline_functional):
         if not path.is_file():
             raise FileNotFoundError(path)
     exe_hash, env_hash, candidate_hash = map(sha256, (exe, env_manifest, candidate))
@@ -60,7 +64,7 @@ def build(output):
         raise ValueError("Sensor Readout candidate no longer matches verified evidence")
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT).decode().strip()
     app_commit = subprocess.check_output(
-        ["git", "log", "-1", "--format=%h", "--", "agent_workspace.py", "feature_agent.py", "desktop.py", "workbench.py"],
+        ["git", "log", "-1", "--format=%h", "--", "agent_workspace.py", "feature_agent.py", "desktop.py", "workbench.py", "bench_device.py", "web/about.js"],
         cwd=ROOT).decode().strip()
     data = json.loads(cohort.read_text(encoding="utf-8"))
     counts = data["counts"]
@@ -69,6 +73,8 @@ def build(output):
     portable = json.loads(portable_receipt.read_text(encoding="utf-8"))
     selftest = json.loads(exe_selftest.read_text(encoding="utf-8"))
     smoke = json.loads(desktop_smoke.read_text(encoding="utf-8"))
+    ui = json.loads(offline_ui.read_text(encoding="utf-8"))
+    functional = json.loads(offline_functional.read_text(encoding="utf-8"))
     if (not visual["passed"] or visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] != 52
             or visual["curve"]["changed_blue_pixels"] != 720
             or device["api"]["stdout"].strip() != "36"
@@ -95,9 +101,23 @@ def build(output):
             or smoke.get("visual_layout_verified") is not False):
         raise ValueError("桌面受控启动回执与当前候选或证据边界不一致")
     suites = ET.parse(test_report).getroot().find("testsuite")
-    if suites is None or (int(suites.get("tests", "0")) != 237 or
+    if suites is None or (int(suites.get("tests", "0")) != 239 or
                           any(int(suites.get(key, "0")) for key in ("failures", "errors", "skipped"))):
         raise ValueError("当前单元测试回执与方案不一致")
+    offline_hash = sha256(offline_candidate)
+    if (ui.get("exe_sha256") != exe_hash or ui.get("input_sha256") != "75b6eef24b1a236ca597396158d1e1089dc3879e65720c9d4703062639b80ed7"
+            or ui.get("original_ui_tone") != "error" or ui.get("repair_ui_tone") != "success"
+            or ui.get("unexpected_update_dialog") is not False
+            or ui.get("export_sha256_matches") is not True or ui.get("download_sha256") != offline_hash
+            or ui.get("steps", [None, None, None])[1]["test"]["install"]["exit"] == 0
+            or ui["steps"][2]["export"]["installed_sha256"] != offline_hash
+            or ui.get("error") != "InvalidStateError: invalid state"):
+        raise ValueError("工作台界面复核回执与导出 APK 不一致")
+    if (functional.get("api") != "36" or functional.get("avd") != "ReviverBench36"
+            or functional.get("install", [1])[0] != 0 or functional.get("launch", [1])[0] != 0
+            or not any("/" in line and "ReadoutActivity" in line for line in functional.get("final_focus", []))
+            or functional.get("crashes") or functional.get("error")):
+        raise ValueError("同一导出 APK 的传感器功能复测未通过")
 
     pdfmetrics.registerFont(TTFont("F01Song", "C:/Windows/Fonts/simsun.ttc", subfontIndex=0))
     pdfmetrics.registerFont(TTFont("F01Hei", "C:/Windows/Fonts/simhei.ttf"))
@@ -137,7 +157,7 @@ def build(output):
         ]))
         story.extend((item, Spacer(1, 8)))
 
-    story.extend((p("F01 数智创意 · 参赛方案候选 / 2026-12-02", small),
+    story.extend((p("F01 数智创意 · 参赛方案候选 / 2026-12-03", small),
                   p("遗留软件复活智能体", title),
                   p("从旧 APK 和一段自然语言需求，走到可在指定 Android 上复测的候选应用", subtitle)))
     story.append(HRFlowable(width="100%", thickness=1.2, color=TEAL, spaceAfter=17))
@@ -171,15 +191,16 @@ def build(output):
             f"主案例未达预设 3/3，联合门槛未通过。同模型一次构建对照为 {counts['one-build_positive_cases']}/6，因此不能宣称多轮 Agent 普遍优于单次构建。")
     section("真实旧应用的反馈续修（探索性）", "Sensor Readout 2.4 原包 targetSdk 17，在 Android 16 默认安装被拒。首轮 Flash 候选可启动，但高分辨率详情页图例与采样率不可见。续修时工作台让 Flash 使用设备点击、截图和日志工具，恢复上轮草稿并构建候选；6 次模型请求、68,809 tokens。工作台导出、设备安装回读与候选 SHA-256 一致。该轮使用已有模型草稿和补充提示，属于探索性案例，不能作为冻结对照中的胜率。")
     section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 的 Agent 用量 42,341，v4 为 32,418，仍无修改或构建，按预注册规则未运行两批对照组。四批没有新候选或设备验收，不能证明 Agent 优于一次构建。v4 后的通用历史压缩改动仅通过离线回归。")
+    section("当前工作台的离线完整流程", f"在当前 EXE 中，经浏览器界面导入 Sensor Readout 2.4 并选择 Android 16。原包默认安装被拒，离线规则修复后，系统旧版提示被识别并关闭，目标窗口进入前台。工作台显示绿色结果和设备画面，下载 APK SHA-256 {offline_hash}，与设备安装文件哈希一致。同一导出文件另在全新 API 36 x86_64 模拟器安装，点开加速度传感器读数页，前台和画面已核对、未见崩溃。该轮不调用模型，证明基础兼容链路，不证明任意自然语言功能修复。界面自动化使用 headless Edge 连接实际 EXE 后端；浏览器驱动在完成下载后的退出阶段异常，未影响上述独立设备复核。")
     table(["独立设备复测", "观察结果"], [
         ["API 36 x86_64，重新冷启动模拟器", "安装与启动通过，进入加速度详情页，崩溃缓冲区为空"],
         ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 720 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
-    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。237 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。受控启动确认本地工作台响应、原生窗口和 WebView2 初始化，并在关闭后清理进程；尚未验收窗口画面与实际点击。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
+    section("当前 Windows 候选", f"源码提交 {commit}；应用实现提交 {app_commit}；EXE SHA-256 前缀 {exe_hash[:12]}，环境清单前缀 {env_hash[:12]}，完整值见同包清单。239 项单元测试通过；剔除开发机 PATH 后，1261 个环境文件及内置 Java、ADB、Apktool 校验通过。受控启动确认原生窗口、WebView2 和退出清理；headless Edge 完成导入、修复、预览和下载。原生 WebView 点击尚未单独验收。")
     section("使用与迁移", "Windows 桌面程序导入 APK 后选择 Android 版本，离线兼容规则可在不启用模型时使用；复杂需求需配置兼容模型接口。便携目录随附 Java、Android SDK、Apktool 与 WebView2 依赖，模拟器镜像和工具体积较大。用户应保留完整 dist/env 目录并按运行设备准备磁盘与加速能力。模拟器实测范围为 API 36 x86_64；只含 ARM 原生库的应用需相应 ARM 环境。")
     section("评审复核入口", "公开源码提供任务协议、独立验收器、失败记录和差异审查。团队自制样本可随包提供；第三方 Sensor Readout APK 与私有设备日志只用于本机复测，许可核清前不放入公开交付包。评委可分别核对程序哈希、输入与候选哈希、模拟器安装行为和固定评测分母。官方 F01 评分权重为场景 30%、创新 35%、实施 20%、团队 15%。")
     section("官方提交格式", "官网 F01 提交页将“申报书及支撑材料”列为必填压缩包，提示包内仅含 Word、PDF、JPG；“其他材料”用于视频、PPT。正式 DOCX 申报书模板仅限审核通过的报名队伍下载，当前尚未取得。此四页 PDF 是支撑方案候选，含源码与 JSON 的独立复核 ZIP 不能直接作为该必填栏位上传；最终以登录后的实际校验为准。")
@@ -189,8 +210,7 @@ def build(output):
         ["非开发者试用", "实际试用人的步骤、耗时、卡点与求助；当前未取得"],
         ["最终同版交付", "按官方 DOCX 模板填报并另打仅含合规格式的申报 ZIP；重录同版视频，登录后台核对并留回执"],
     ], [CONTENT * .37, CONTENT * .63])
-    section("试点与团队", "先在有修改授权的非生产离线应用做小范围试点，固定关键操作和数据备份/回退流程，再比较人工维护与智能体辅助的总成本。参赛队伍重邮GGBond，成员刘飞扬，单位重庆邮电大学；研发与材料整理使用 AI 辅助，开源工具与模型服务为外部依赖。")
-    story.append(p('源码：<a href="https://github.com/RoamerFly/Lazarus-Agent" color="#076d69">RoamerFly/Lazarus-Agent</a>　赛事：<a href="https://wangxinbei.taiji.com.cn/track/36" color="#076d69">网信杯 F01 赛道</a>', small))
+    section("试点与团队", "先在获准修改的离线应用试点，固定关键操作、备份与回退，再比较人工与智能体辅助的工时。队伍重邮GGBond，成员刘飞扬，重庆邮电大学；研发使用 AI 辅助，模型服务与开源工具为外部依赖。")
 
     def decorate(canvas, doc):
         canvas.saveState()
@@ -220,6 +240,9 @@ def build(output):
                 "exe_selftest_sha256": sha256(exe_selftest),
                 "desktop_smoke_sha256": sha256(desktop_smoke),
                 "unit_test_report_sha256": sha256(test_report),
+                "offline_ui_receipt_sha256": sha256(offline_ui),
+                "offline_functional_receipt_sha256": sha256(offline_functional),
+                "offline_candidate_sha256": offline_hash,
                 "status": "submission-draft; physical ARM64 and final video pending"}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")

@@ -10,6 +10,7 @@
 dialog { width:min(960px,calc(100vw - 48px)); scrollbar-width:none; }
 dialog::-webkit-scrollbar, .modal-content::-webkit-scrollbar, .messages::-webkit-scrollbar { display:none; }
 #aboutDialog { width:min(760px,calc(100vw - 48px)); }
+#aboutButton.update-available::after { content:""; display:inline-block; width:7px; height:7px; margin-left:6px; border-radius:50%; background:#e58b3c; vertical-align:middle; }
 #modificationDialog .modal-content { max-width:900px; width:100%; margin-inline:auto; }
 #scopeDialog .compatibility .target { gap:14px; }
 #deliveryDialog .version { padding:16px; }

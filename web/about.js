@@ -1,5 +1,5 @@
-/* Shared About/update dialog. The startup reminder and manual check intentionally
- * use this single dialog, so update state is never shown in a surprise popup. */
+/* Startup checks may finish during a repair. Indicate an available update in
+ * the header and leave the dialog under the user's control. */
 (() => {
   const button = document.getElementById("aboutButton");
   const dialog = document.getElementById("aboutDialog");
@@ -65,6 +65,9 @@
   }
   function showCandidate(result) {
     latest = result;
+    button.classList.toggle("update-available", Boolean(result.available));
+    button.setAttribute("aria-label", result.available ? "关于与更新，有新版本" : "关于与更新");
+    button.title = result.available ? `发现 v${result.version}，点击查看` : "";
     download.hidden = !result.available;
     ignore.hidden = !result.available;
     if (result.available) setStatus(`发现 v${result.version}。${result.notes || ""}`);
@@ -76,7 +79,6 @@
     if (!startup) setStatus("正在校验官方更新清单…");
     try {
       const result = await request(`/check?startup=${startup}`);
-      if (startup && result.available) { show(); await loadAbout(); }
       showCandidate(result);
     } catch (error) {
       if (!startup) setStatus(error.message);

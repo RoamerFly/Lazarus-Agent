@@ -74,10 +74,12 @@ def build(output_dir):
         "同源对照-v2-Agent.json": ROOT / "build/f01-matched-feedback-v2/agent/receipt.json",
         "同源试验-v3-Agent.json": ROOT / "build/f01-matched-feedback-v3/agent/receipt.json",
         "同源试验-v4-Agent.json": ROOT / "build/f01-matched-feedback-v4/agent/receipt.json",
-        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-03-r6.json",
-        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-03-r6.json",
-        "桌面受控启动.json": ROOT / "build/f01-r6-desktop-smoke.json",
-        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-03-r6.xml",
+        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-03-r8.json",
+        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-03-r8.json",
+        "桌面受控启动.json": ROOT / "build/f01-r8-desktop-smoke.json",
+        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-03-r8.xml",
+        "工作台界面复核.json": ROOT / "build/f01-r8-ui-flow/receipt.json",
+        "传感器功能验证.json": ROOT / "build/f01-r8-functional-probe-v2/receipt.json",
     }
     for path in evidence.values():
         if not path.is_file():
@@ -90,7 +92,9 @@ def build(output_dir):
             or metadata["portable_receipt_sha256"] != digest(evidence["便携环境验证.json"].read_bytes())
             or metadata["exe_selftest_sha256"] != digest(evidence["桌面程序自检.json"].read_bytes())
             or metadata["desktop_smoke_sha256"] != digest(evidence["桌面受控启动.json"].read_bytes())
-            or metadata["unit_test_report_sha256"] != digest(evidence["单元测试.xml"].read_bytes())):
+            or metadata["unit_test_report_sha256"] != digest(evidence["单元测试.xml"].read_bytes())
+            or metadata["offline_ui_receipt_sha256"] != digest(evidence["工作台界面复核.json"].read_bytes())
+            or metadata["offline_functional_receipt_sha256"] != digest(evidence["传感器功能验证.json"].read_bytes())):
         raise ValueError("方案 PDF 与设备或桌面复测回执不一致")
 
     instructions = ("# F01 方案与源码候选\n\n"
@@ -101,8 +105,9 @@ def build(output_dir):
                     f"EXE SHA-256：{exe_hash}。环境清单 SHA-256：{env_hash}。"
                     "本包不能单独启动桌面程序，也不是最终平台提交包。\n\n"
                     "模型探索性反馈案例与 P1B 冻结评测条件不同，不得合并计分。"
-                    "Sensor Readout 只完成 Android 16 API 36 x86_64 模拟器复测；"
-                    "本次 EXE 受控启动确认本地服务、原生窗口及退出清理，未验收窗口画面和实际点击。"
+                    "Sensor Readout 已完成 Android 16 API 36 x86_64 模拟器的基础修复、界面导出和传感器详情页复测；"
+                    "本次 EXE 受控启动确认本地服务、原生窗口及退出清理；headless Edge 完成实际界面点击，原生 WebView 点击未单独验收。"
+                    "界面测试在完成导出后关闭浏览器驱动时出现异常，见原始回执；另有独立设备复核。"
                     "ARM64 真机、真实传感器读数、通过的同条件对照、非开发者试用、最终视频与后台回执待补。"
                     "本包提供四批同源试验失败回执；v1/v2 四次运行和 v3/v4 Agent 均未生成候选，"
                     "v3/v4 对照组按预注册规则未运行，不计为修复成功。\n\n"
