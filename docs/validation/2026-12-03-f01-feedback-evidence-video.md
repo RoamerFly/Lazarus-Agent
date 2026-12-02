@@ -12,3 +12,7 @@
 成片本地路径为 Git 忽略的 `交付/2026-12-03-当前版候选/重邮GGBond-F01-反馈续修证据剪辑-v0.6.31.mp4`，SHA-256 `a946584f3e3466fe3c697d6f6c80d0a0e781fdb1bc914f944f70485a3b702a44`，1,023,884 字节。使用现有视频打包器生成可选“其他材料”ZIP，SHA-256 `70a216d6c193448252a060c0e19767583248e061b1db678df9cc109cf702a614`，1,024,054 字节；ZIP 内 MP4 字节与成片相同。`ffprobe` 与打包器分别核验 H.264、1600×1000、68.32 秒，符合已核对的公开视频技术提示范围。
 
 抽取 2、7、16、29、36、47、55、64 秒画面合成内部联系页并逐格目视核对：标题、提示、设备画面和已测边界可读，未见文本重叠；源图中的英文失败提示与中文动态提示没有被重绘。此视频用于帮助评委快速找到原始证据，不替代技术包内回执，也不能证明任意旧 APK、ARM64 真机、全新 Windows 主机或非开发者操作已经通过。正式上传及平台回执仍待队伍账号完成。
+
+[MP4 预发布附件](https://github.com/RoamerFly/Lazarus-Agent/releases/download/f01-2026-12-03-v0.6.31-rc1/Lazarus-Agent-F01-feedback-evidence-v0.6.31.mp4)和[同内容 ZIP](https://github.com/RoamerFly/Lazarus-Agent/releases/download/f01-2026-12-03-v0.6.31-rc1/Lazarus-Agent-F01-feedback-evidence-v0.6.31.zip)已分别上传，GitHub 资产状态为 `uploaded`、服务端摘要与本机 SHA-256 相同；又从两个公开下载 URL 完整取回，字节数与哈希再次一致。先前仅含 18 秒离线兼容过程的视频保留为历史附件。
+
+复作素材可直接从[公开技术复核包](https://github.com/RoamerFly/Lazarus-Agent/releases/download/f01-2026-12-03-v0.6.31-rc1/Lazarus-Agent-F01-review-v0.6.31-6ed384655af1.zip)提取 `同版工作台页面演示.mp4`、`截图/首轮失败.png` 和 `截图/修复候选.png`；三者哈希与上表素材相同。将它们传给脚本的 `--clip`、`--failed`、`--repaired`，再指定新 `--output` 和 `--work-dir` 即可重做剪辑；脚本先核三份输入哈希。本机已从重新下载的公开技术包提取素材，在隔离目录重做一次，MP4 字节数、时长和 SHA-256 与发布成片相同。不同 FFmpeg 版本可能生成不同的 MP4 二进制哈希，跨机复作时仍应核内容、时长、编码和可读性。
