@@ -81,7 +81,7 @@ class FeedbackStub(BaseHTTPRequestHandler):
             if phase == 1 and type(self).live_key:
                 type(self).image_sha256 = feedback_image_sha(
                     payload["messages"], type(self).image_sha256)
-                if type(self).live_calls >= 12 or type(self).live_tokens >= type(self).live_cap:
+                if type(self).live_calls >= 10 or type(self).live_tokens >= type(self).live_cap:
                     raise RuntimeError("Live model call or token cap reached")
                 live_payload = {**payload, "model": "deepseek-flash",
                                 "thinking": {"type": "disabled"}}
@@ -187,8 +187,8 @@ def main():
     parser.add_argument("--token-cap", type=int, default=25_000)
     args = parser.parse_args()
     out = args.out.resolve()
-    if not 10_000 <= args.token_cap <= 30_000:
-        raise ValueError("Live token cap must be between 10,000 and 30,000")
+    if not 10_000 <= args.token_cap <= 45_000:
+        raise ValueError("Live token cap must be between 10,000 and 45,000")
     live_key = None
     if args.key_file:
         live_key = args.key_file.read_text(encoding="utf-8-sig").strip()
