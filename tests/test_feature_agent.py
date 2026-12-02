@@ -174,6 +174,123 @@ class WorkspaceTests(unittest.TestCase):
                   tool_definitions(False), {"url": "http://local", "model": "test", "key": ""},
                   lambda _: None)
 
+    def test_focused_edit_gets_automatic_build_checkpoint_before_device_test(self):
+        class Tester:
+            def test(self, artifact, sha256):
+                return {"installed_sha256": sha256, "launch": {"exit": 0}}
+
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, Tester())
+        session.focused_stack = True
+        session.workspace.read_text("AndroidManifest.xml")
+        session.focus_start_changes = session.change_identity(session.changes())
+        steps = [("replace_text", {"path": "AndroidManifest.xml",
+                                   "sha256": digest(b"<manifest/>"),
+                                   "old": "<manifest/>", "new": "<fixed/>"}),
+                 ("test_apk", {}),
+                 ("finish", {"outcome": "candidate", "summary": "已构建并启动"})]
+        seen = []
+
+        def model(url, payload, key, **kwargs):
+            seen.append(payload)
+            if len(seen) == 2:
+                self.assertIn("自动构建检查", payload["messages"][-1]["content"])
+                self.assertIn('"built": true', payload["messages"][-1]["content"])
+                self.assertIn("search_text", {tool["function"]["name"] for tool in payload["tools"]})
+            name, args = steps[len(seen)-1]
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        def build():
+            session.build_count += 1
+            artifact = self.root / "built.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"]}
+
+        messages = [{"role": "system", "content": "focus"}, {"role": "user", "content": "crash"}]
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "build", side_effect=build)):
+            _loop(session, messages, tool_definitions(True),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "candidate")
+        self.assertTrue(session.trace[1]["automatic_checkpoint"])
+        self.assertEqual([row["tool"] for row in session.trace],
+                         ["replace_text", "build_apk", "test_apk", "finish"])
+
+    def test_resumed_edited_draft_builds_before_model_when_old_stack_is_gone(self):
+        before, after = b"<manifest/>", b"<fixed/>"
+        trace = self.root / "draft.json"
+        trace.write_text(json.dumps({"source_sha256": "source",
+            "tools": [{"tool": "replace_text", "ok": True,
+                       "arguments": {"path": "AndroidManifest.xml", "sha256": digest(before),
+                                     "old": before.decode(), "new": after.decode()}}],
+            "changes": [{"path": "AndroidManifest.xml", "before_sha256": digest(before),
+                         "after_sha256": digest(after)}]}), encoding="utf-8")
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+
+        def build(session):
+            session.build_count += 1
+            artifact = session.output.parent / "built.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"]}
+
+        def model(url, payload, key, **kwargs):
+            self.assertIn("恢复草稿后的自动构建检查", payload["messages"][-1]["content"])
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "candidate", "summary": "恢复草稿已构建"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent.Session.build", new=build),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "继续修复并构建此前的草稿",
+                         {"url": "http://local", "model": "flash", "key": ""}, lambda _: None,
+                         resume_trace=trace)
+        self.assertEqual(result["outcome"], "candidate")
+        self.assertEqual(result["build_count"], 1)
+        self.assertEqual(result["tool_trace"][0], {"tool": "build_apk", "ok": True})
+
+    def test_budget_closeout_requires_device_evidence_and_model_decision(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.request = "修复进入详情页崩溃"
+        session.model_usage["total_tokens"] = 250_000
+        session.build_count = 1
+        artifact = self.root / "built.apk"
+        artifact.write_bytes(b"signed")
+        session.artifact = artifact
+        session.build_report = {"sha256": digest(b"signed")}
+        session.built_revision = session.workspace.revision
+        session.device_report = {"installed_sha256": digest(b"signed"),
+                                 "install": {"exit": 0},
+                                 "launch": {"exit": 0, "focused_package": "example"}}
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "fix"}]
+        with self.assertRaisesRegex(ModelToolError, "token 用量达到上限"):
+            _loop(session, messages, tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+
+        session.trace.append({"tool": "device_action", "arguments": {"action": "tap_text", "text": "sensor"},
+                              "ok": True, "result": {"ui": {"nodes": [{"text": "Samplerate"}]}}})
+        def model(url, payload, key, **kwargs):
+            self.assertEqual(len(payload["tools"]), 1)
+            self.assertIn("Samplerate", payload["messages"][1]["content"])
+            return {"role": "assistant", "tool_calls": [{"id": "done", "function": {
+                "name": "finish", "arguments": json.dumps({"outcome": "candidate",
+                                                       "summary": "安装并进入详情页，看到采样率"})}}]}
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, messages, tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertTrue(session.finished)
+        self.assertTrue(session.trace[-1]["budget_closeout"])
+
     def test_compaction_keeps_complete_recent_tool_cycles(self):
         messages = [{"role": "system", "content": "rules"},
                     {"role": "user", "content": [{"type": "text", "text": "fix layout"},

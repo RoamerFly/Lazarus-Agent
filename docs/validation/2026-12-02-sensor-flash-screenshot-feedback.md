@@ -49,3 +49,17 @@ DeepSeek `deepseek-flash` 运行结果：40 次模型请求，供应商返回的
 脚本桩只对 `ReadoutActivity.onTick:234` 已定位的重复 `setContentView(chartView)` 进行单处修改。工作台完成一次回编签名，在专用 API 36 x86_64 模拟器安装、冷启动并点击加速度传感器；工具轨迹所列调用全部成功。候选 SHA-256 为 `6b66318ae29dca0534b0c155bbef4e9f4cba0e1f01fbe6dbae53be883bba712f`，本地候选文件与工作台 HTTP 下载均同哈希。独立验收报告的 `behavior-verified` **只覆盖首页传感器条目**：脚本提交的断言是首页存在 `Goldfish 3-axis Accelerometer`，原基线也通过该断言，报告比较结果为 `baseline-already-passed`；它不证明详情页排版优于基线。
 
 另将这一候选在模拟器临时设为 1260×2800、480 dpi 重新安装并进入详情。安装和启动退出码均为 0，崩溃缓冲区为空；本机截图 `build/f01-p1c-static/offline-replay-detail-2.png` 可见分开的 X/Y/Z 图例与 `Samplerate: 1/100 ms` 页脚。两帧图表区域有 1,404 个不同像素，说明画面有变化，**不等于真机传感器数值正确**。截图 SHA-256 为 `f5ec5b5d594abcc53a4aefa55bb67271f9c0cd84814fa187d66a52181037cb45`。本机原始回执在 `build/f01-p1c-static/offline-feedback-replay-receipt.json` 与 `offline-replay-device-receipt.json`，模拟器结束后已停止。下一步仍需真实模型自主做出修改，并在 ARM64 真机复测。
+
+## 真实 Flash 修改与模拟器复核
+
+定点阶段以原草稿继续一次真实 Flash。记录 ID `66782e6ad5a4486f8b2cd0b81ee6b372`，5 次模型请求、69,696 tokens（含完整请求越过 60,000 上限）、1 次新的成功 `replace_text`：模型自行删除 `ReadoutActivity.onTick` 中再次执行的 `setContentView(chartView)`。模型未在上限前调用构建，工作台没有发布候选。该草稿与前述人工补救属于独立处理，不把人工修改算作模型动作。
+
+只为判断模型修改是否有效，离线回放**同一工具轨迹**后由脚本触发通用回编签名，不再人工修改 APK 代码。产物 `artifacts/verified/Sensor-Readout-2.4-Flash草稿离线构建-Android16模拟器.apk` 的 SHA-256 为 `34f2847bece7f87b19f34082cfad327872f473459c300f7c0b5310ce3ebe1385`。API 36 x86_64 模拟器在 1260×2800、480 dpi 下安装和冷启动退出 0，点击加速度条目后前台为 `ReadoutActivity`，崩溃缓冲区为空。截图 `build/f01-p1c-static/flash-model-edit-detail-2.png` 可见 X/Y/Z 图例与 `Samplerate: 1/100 ms` 分开显示。它是“模型编辑、离线构建、模拟器验证”产物，**不是工作台自动发布的第二轮候选，也不是 ARM64 真机验收**。
+
+之后增加通用自动构建检查：定点崩溃编辑改变草稿时，在同一轮模型工具调用结束后自动回编；恢复已有修改且旧异常行已不在当前代码中时，在下一次模型请求前先回编。构建结果进入工具轨迹并回传模型；它仍需自行测试与决定 `finish`，构建成功本身不会发布候选。
+
+第一次改进后的真实 Flash 续修（记录 `307c16e144de42cda00a3de849e75093`）仍只重复读取：6 次请求、73,771 tokens、0 次新编辑和构建，失败。第二次直接恢复上述模型已修好的草稿（记录 `f15c7f0bf61840acb1461a88d054b88f`）：自动构建成功，工作台内部候选 SHA-256 `9cc60fedba925974ddca342d1f0b3ba5b901d084ca4047eae0821e3551cb0d7b`；Flash 自主调用 `test_apk`，模拟器安装与启动退出码均为 0，并用 `device_action tap_text` 点击加速度条目，返回界面包含 `Samplerate: 1/100 ms`。该轮 6 次请求、94,423 tokens，在实验进程临时 90,000 上限后结束，未调用 `finish`，所以**仍未工作台发布**。两次轨迹中的两个最终文件哈希完全相同，说明模拟器复核对应同一组模型编辑；不同 APK 二进制哈希来自独立构建。
+
+为避免已有构建和设备操作证据却因预算到达直接丢失结果，工作台再加入一次有界收尾：仅当前修改已构建、相同哈希已安装启动且模型至少执行过一次设备操作时，用简短证据请求模型调用 `finish`。模型必须明确判断候选或证据不足；无设备证据时保持超限失败。此逻辑已用桩测试，但**尚未进行新的真实 Flash 收尾试验**。
+
+当前工程通过 225 项单元测试。对应 `dist/Lazarus-Agent.exe` SHA-256 为 `f8cd4d7f5cc86687ecab2670a819ce9fa0a982b7ec7dd3674aa657d9b67f4ee8`；无开发机 PATH 的便携验证通过，1261 个环境文件哈希通过，自检及内置 Java、ADB、Apktool 退出码均为 0。回执保存在忽略目录 `build/f01-p1c-static/portable-after-auto-checkpoint.json`。模拟器证据不能代替用户稍后连接的 Android 16 ARM64 真机验收。
