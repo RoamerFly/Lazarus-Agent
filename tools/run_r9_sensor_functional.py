@@ -16,9 +16,9 @@ os.environ["REVIVER_LAB"] = str(ROOT / "build/f01-r9-sensor-workbench/storage/ru
 from bench_device import ADB, TOOLS, Device, invoke, old_target_warning, output, shell
 from diagnose import inspect_package
 
-OUT = ROOT / "build/f01-r9-sensor-functional"
+OUT = Path(os.environ.get("F01_R9_FUNCTIONAL_OUT", ROOT / "build/f01-r9-sensor-functional"))
 OUT.mkdir(parents=True, exist_ok=True)
-APK = ROOT / "build/f01-r9-sensor-workbench/exported.apk"
+APK = Path(os.environ.get("F01_R9_FUNCTIONAL_APK", ROOT / "build/f01-r9-sensor-workbench/exported.apk"))
 
 
 def adb(serial, *args, timeout=30):

@@ -54,6 +54,9 @@ def build(output):
     offline_candidate = ROOT / "build/f01-r9-sensor-workbench/exported.apk"
     offline_api = ROOT / "build/f01-r9-sensor-workbench/receipt.json"
     offline_functional = ROOT / "build/f01-r9-sensor-functional/receipt.json"
+    ui_candidate = ROOT / "build/f01-r9-sensor-ui/exported-ui.apk"
+    ui_receipt = ROOT / "build/f01-r9-sensor-ui/receipt.json"
+    ui_functional = ROOT / "build/f01-r9-sensor-ui-functional/receipt.json"
     p01_trial = ROOT / "build/f01-review/0615-P1B评审包 解压复测/P1B 前瞻复验/评测记录/P01-agent-1"
     p01_result, p01_acceptance, p01_trace, p01_candidate = (
         p01_trial / name for name in ("result.json", "acceptance.json", "agent-trace.json", "candidate.apk")
@@ -61,6 +64,7 @@ def build(output):
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
                  portable_receipt, exe_selftest, desktop_smoke, test_report,
                  offline_candidate, offline_api, offline_functional,
+                 ui_candidate, ui_receipt, ui_functional,
                  p01_result, p01_acceptance, p01_trace, p01_candidate):
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -91,6 +95,18 @@ def build(output):
     smoke = json.loads(desktop_smoke.read_text(encoding="utf-8"))
     api_receipt = json.loads(offline_api.read_text(encoding="utf-8"))
     functional = json.loads(offline_functional.read_text(encoding="utf-8"))
+    ui = json.loads(ui_receipt.read_text(encoding="utf-8"))
+    ui_function = json.loads(ui_functional.read_text(encoding="utf-8"))
+    ui_hash = sha256(ui_candidate)
+    if (ui.get("exe_sha256") != exe_hash or ui.get("api") != 36
+            or ui.get("model") is not None or ui.get("page_errors")
+            or ui.get("candidate_install_exit") != 0 or ui.get("candidate_launch_exit") != 0
+            or ui.get("export_sha256") != ui_hash
+            or ui_function.get("apk_sha256") != ui_hash
+            or ui_function.get("scoped_crash") is not False
+            or ui_function.get("device_stopped") is not True
+            or "ReadoutActivity" not in ui_function.get("focus", "")):
+        raise ValueError("Current EXE UI or independent sensor-page evidence no longer matches")
     if (not visual["passed"] or visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] != 52
             or visual["curve"]["changed_blue_pixels"] != 720
             or device["api"]["stdout"].strip() != "36"
@@ -211,11 +227,11 @@ def build(output):
     section("冻结批次中的具体反馈续修", "自制离线巡检单 P01 的一次 Flash 轨迹中，首次候选完成构建和安装，但冷启动显示应用持续停止；智能体再读代码、修改 smali、二次构建。第二候选在 Android 16 点击南北路线及两次冷启动后保留选择与原说明，独立验收通过。该题 Agent 三次重复仅两次通过，同模型一次构建对照也通过；此例展示反馈续修过程，不构成多轮优势结论。")
     section("真实旧应用的反馈续修（探索性）", "Sensor Readout 2.4 原包 targetSdk 17，在 Android 16 默认安装被拒。首轮 Flash 候选可启动，但高分辨率详情页图例与采样率不可见。续修时工作台让 Flash 使用设备点击、截图和日志工具，恢复上轮草稿并构建候选；6 次模型请求、68,809 tokens。工作台导出、设备安装回读与候选 SHA-256 一致。该轮使用已有模型草稿和补充提示，属于探索性案例，不能作为冻结对照中的胜率。")
     section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 的 Agent 用量 42,341，v4 为 32,418，仍无修改或构建，按预注册规则未运行两批对照组。四批没有新候选或设备验收，不能证明 Agent 优于一次构建。v4 后的通用历史压缩改动仅通过离线回归。")
-    section("当前程序的离线后端流程", f"当前 EXE 的本地工作台 API 导入 Sensor Readout 2.4 并选择 Android 16。原包默认安装被拒，离线规则修复后系统旧版提示被关闭，目标窗口进入前台。导出 APK SHA-256 {offline_hash}，与工作台回执一致。同一文件另在全新 API 36 x86_64 模拟器安装，点开加速度详情页，前台、画面及进程均已核对，限定日志未见崩溃。该轮不调用模型，证明基础兼容链路，不证明任意自然语言功能修复。本版未重新点击浏览器或原生 WebView 按钮；此前的界面截图属于上一版程序。")
+    section("当前程序的离线工作台流程", f"当前 EXE 先经本地 API 完成 Sensor Readout 2.4 导入、原包失败、离线修复和导出；随后再用该 EXE 提供的页面，在无头 Edge 点击目标版本、选择 APK、运行原包、修复并验证和下载。界面下载 APK SHA-256 {ui_hash}，同一文件在重置的 API 36 x86_64 模拟器独立安装并进入加速度详情页，图表、图例、采样率可见，限定日志未见崩溃。此轮不调用模型，证明基础兼容链路；原生 WebView 的人工点击和 ARM64 真机还需复核。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
-    section("当前 Windows 候选", f"源码提交 {commit}；应用实现提交 {app_commit}；EXE SHA-256 前缀 {exe_hash[:12]}，环境清单前缀 {env_hash[:12]}，完整值见同包清单。240 项单元测试通过；剔除开发机 PATH 后，1261 个环境文件及内置 Java、ADB、Apktool 校验通过。受控启动确认原生窗口、WebView2 和退出清理；当前 EXE 的工作台后端完成导入、修复、安装、导出。浏览器按钮与原生 WebView 点击尚未在本版单独验收。")
+    section("当前 Windows 候选", f"源码提交 {commit}；应用实现提交 {app_commit}；EXE SHA-256 前缀 {exe_hash[:12]}，环境清单前缀 {env_hash[:12]}，完整值见同包清单。240 项单元测试通过；剔除开发机 PATH 后，1261 个环境文件及内置 Java、ADB、Apktool 校验通过。受控启动确认原生窗口、WebView2 和退出清理；该 EXE 提供的页面在无头 Edge 完成导入、修复、预览与下载，原生 WebView 人工点击尚未单独验收。")
     section("使用与迁移", "Windows 桌面程序导入 APK 后选择 Android 版本，离线兼容规则可在不启用模型时使用；复杂需求需配置兼容模型接口。便携目录随附 Java、Android SDK、Apktool 与 WebView2 依赖，模拟器镜像和工具体积较大。用户应保留完整 dist/env 目录并按运行设备准备磁盘与加速能力。模拟器实测范围为 API 36 x86_64；只含 ARM 原生库的应用需相应 ARM 环境。")
     section("评审复核入口", "公开源码提供任务协议、独立验收器、失败记录和差异审查。团队自制样本可随包提供；第三方 Sensor Readout APK 与私有设备日志只用于本机复测，许可核清前不放入公开交付包。评委可分别核对程序哈希、输入与候选哈希、模拟器安装行为和固定评测分母。官方 F01 评分权重为场景 30%、创新 35%、实施 20%、团队 15%。")
     section("官方提交格式", "官网 F01 提交页将“申报书及支撑材料”列为必填压缩包，提示包内仅含 Word、PDF、JPG；“其他材料”用于视频、PPT。正式 DOCX 申报书模板仅限审核通过的报名队伍下载，当前尚未取得。此四页 PDF 是支撑方案候选，含源码与 JSON 的独立复核 ZIP 不能直接作为该必填栏位上传；最终以登录后的实际校验为准。")
@@ -223,7 +239,7 @@ def build(output):
         ["Android 16 ARM64 真机", "重连并授权后，验证同一候选的安装、详情页与真实传感器读数"],
         ["同条件模型对照", "四批均未出包，v3/v4 未运行对照组；需在新任务冻结成功标准后再验证"],
         ["非开发者试用", "实际试用人的步骤、耗时、卡点与求助；当前未取得"],
-        ["最终同版交付", "按官方 DOCX 模板填报并另打仅含合规格式的申报 ZIP；重录同版交互视频，登录后台核对并留回执"],
+        ["最终同版交付", "按官方 DOCX 模板填报并另打合规格式的申报 ZIP；补原生窗口交互录像，登录后台核对并留回执"],
     ], [CONTENT * .37, CONTENT * .63])
     section("试点与团队", "先在获准修改的离线应用试点，固定关键操作、备份与回退，再比较人工与智能体辅助的工时。队伍重邮GGBond，成员刘飞扬，重庆邮电大学；研发使用 AI 辅助，模型服务与开源工具为外部依赖。")
 
@@ -258,6 +274,9 @@ def build(output):
                 "offline_api_receipt_sha256": sha256(offline_api),
                 "offline_functional_receipt_sha256": sha256(offline_functional),
                 "offline_candidate_sha256": offline_hash,
+                "ui_candidate_sha256": ui_hash,
+                "ui_receipt_sha256": sha256(ui_receipt),
+                "ui_functional_receipt_sha256": sha256(ui_functional),
                 "p01_result_sha256": sha256(p01_result),
                 "p01_acceptance_sha256": sha256(p01_acceptance),
                 "p01_trace_sha256": sha256(p01_trace),
