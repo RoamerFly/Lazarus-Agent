@@ -3,6 +3,7 @@ import base64
 import difflib
 from contextlib import ExitStack
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -21,6 +22,16 @@ MAX_CALLS = 72
 MAX_BUILDS = 4
 MAX_MODEL_TOKENS = 250_000
 MAX_FOCUSED_MODEL_TOKENS = 60_000
+METHOD_CONTEXT_COMPACT_CHARS = 36_000
+
+
+def _model_token_limit():
+    raw = os.environ.get("REVIVER_AGENT_MODEL_TOKEN_CAP")
+    if raw is None:
+        return MAX_MODEL_TOKENS
+    if not raw.isdecimal() or not 10_000 <= int(raw) <= MAX_MODEL_TOKENS:
+        raise ModelToolError("模型 token 上限须在 10000 与默认上限之间")
+    return int(raw)
 
 
 def _tool(name, description, properties, required=None):
@@ -432,6 +443,11 @@ def _loop(session, messages, definitions, config, progress):
                 config.get("reasoning_mode") != "non-thinking")
     options = {"thinking": {"type": "enabled"}, "reasoning_effort": "low"} if thinking else {}
     budget_hint_level = 0
+    model_cap = _model_token_limit()
+    if model_cap < MAX_MODEL_TOKENS:
+        messages.insert(2, {"role": "user", "content":
+                         f"本轮模型预算上限为 {model_cap} tokens。请优先完成可验证的最小修改；"
+                         "不要重复读取已在当前对话中显示的同一方法。"})
     for round_number in range(MAX_ROUNDS):
         focused = session.focused_stack and not session.scope_expanded and session.build_count == 0
         offered = ([tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
@@ -449,13 +465,18 @@ def _loop(session, messages, definitions, config, progress):
         # A few large smali reads can exhaust the aggregate model budget before
         # the first edit. Keep recent complete tool cycles, with older locations
         # available in the compact trace summary for targeted rereading.
-        if round_number and text_context_size(messages) > 12_000:
+        reading_methods = (session.build_count == 0 and
+                           (session._workspace is None or session._workspace.revision == 0) and
+                           any(row.get("tool") == "read_method" and row.get("ok")
+                               for row in session.trace))
+        compact_at = METHOD_CONTEXT_COMPACT_CHARS if reading_methods else 12_000
+        if round_number and text_context_size(messages) > compact_at:
             _compact_history(messages, session.trace)
         if round_number and round_number % 8 == 0:
             messages.append({"role": "user", "content":
                              f"剩余 {MAX_ROUNDS-round_number} 轮。请收敛分析，基于证据尝试修改和构建，或说明具体阻碍。"})
-        token_limit = (min(MAX_MODEL_TOKENS, MAX_FOCUSED_MODEL_TOKENS)
-                       if session.focused_stack and session.build_count == 0 else MAX_MODEL_TOKENS)
+        token_limit = (min(model_cap, MAX_FOCUSED_MODEL_TOKENS)
+                       if session.focused_stack and session.build_count == 0 else model_cap)
         if (session._workspace is None or session._workspace.revision == 0) and session.build_count == 0 and token_limit:
             fraction = session.model_usage["total_tokens"] / token_limit
             next_level = 2 if fraction >= .60 else 1 if fraction >= .35 else 0
@@ -510,7 +531,9 @@ def _loop(session, messages, definitions, config, progress):
                 args = _arguments(call)
                 progress("调用工具 · " + name)
                 value = (_visible_read_reference(session, messages, args)
-                         if name == "read_text" else None)
+                         if name == "read_text" else
+                         _visible_method_reference(session, messages, args)
+                         if name == "read_method" else None)
                 if value is None:
                     value = session.dispatch(name, args)
                 if name == "capture_screen":
@@ -582,6 +605,31 @@ def _visible_read_reference(session, messages, args):
                     "reused_visible_range": [first, min(first + amount - 1, current["total_lines"])],
                     "note": "这些行的完整内容仍在上方工具结果中；请使用已返回的内容。"}
         return None
+    return None
+
+
+def _visible_method_reference(session, messages, args):
+    """Point to an unchanged method body already present in this request."""
+    if not isinstance(args, dict) or set(args) != {"path", "method"}:
+        return None
+    for previous in reversed(session.trace):
+        if (previous.get("tool") != "read_method" or not previous.get("ok") or
+                previous.get("arguments") != args):
+            continue
+        result = previous.get("result") or {}
+        if not result.get("content"):
+            continue
+        full = json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+        if not any(row.get("role") == "tool" and row.get("content") == full
+                   for row in messages):
+            return None
+        current = session.workspace.read_method(**args)
+        if current.get("sha256") != result.get("sha256") or current.get("content") != result.get("content"):
+            return None
+        return {"path": args["path"], "sha256": current["sha256"],
+                "signature": current["signature"], "content": "",
+                "reused_visible_method": args["method"],
+                "note": "完整方法内容仍在上方工具结果中，请基于该内容编辑；文件未变化。"}
     return None
 
 
@@ -718,7 +766,7 @@ def _compact_history(messages, trace):
     prefix = messages[:2]
     for item in messages[2:4]:
         if (item.get("role") == "user" and
-                str(item.get("content") or "").startswith(("已从上一轮恢复", "异常栈预定位"))):
+                str(item.get("content") or "").startswith(("本轮模型预算上限", "已从上一轮恢复", "异常栈预定位"))):
             prefix.append(item)
         else:
             break

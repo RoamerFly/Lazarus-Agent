@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, _visible_read_reference, run, tool_definitions
+from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, _visible_method_reference, _visible_read_reference, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -34,6 +34,28 @@ class WorkspaceTests(unittest.TestCase):
             self.ws.replace_text("AndroidManifest.xml", row["sha256"], "<manifest />", "<manifest/>")
         self.ws.restore_file("AndroidManifest.xml")
         self.assertEqual(self.ws.changes(), [])
+
+    def test_repeated_visible_method_uses_reference_only_until_source_changes(self):
+        name = "smali/example/Screen.smali"
+        path = self.root / name
+        path.parent.mkdir(parents=True)
+        path.write_text(".class public Lexample/Screen;\n.method public show()V\n"
+                        "    .locals 0\n    return-void\n.end method\n", encoding="utf-8")
+        args = {"path": name, "method": "show()V"}
+        original = self.ws.read_method(**args)
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.trace.append({"tool": "read_method", "arguments": args,
+                              "ok": True, "result": original})
+        visible = [{"role": "tool", "content": json.dumps(
+            {"ok": True, "result": original}, ensure_ascii=False)}]
+        reused = _visible_method_reference(session, visible, args)
+        self.assertEqual(reused["reused_visible_method"], "show()V")
+        self.assertEqual(reused["content"], "")
+        self.assertIsNone(_visible_method_reference(session, [], args))
+        path.write_text(path.read_text(encoding="utf-8").replace("return-void", "nop\n    return-void"),
+                        encoding="utf-8")
+        self.assertIsNone(_visible_method_reference(session, visible, args))
 
     def test_read_reference_requires_visible_unchanged_coverage(self):
         path = self.root / "AndroidManifest.xml"
@@ -497,6 +519,69 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("预算剩余约 40 tokens", seen[2])
         self.assertEqual(seen[2].count("预算剩余"), 2)
         self.assertEqual(session.outcome["outcome"], "analysis")
+
+    def test_task_budget_is_visible_before_a_model_call_and_kept_after_compaction(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(json.dumps(payload["messages"], ensure_ascii=False))
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "done", "function": {"name": "finish", "arguments": json.dumps(
+                    {"outcome": "analysis", "summary": "预算已明确"})}}]}
+
+        with (patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "65000"}),
+              patch("feature_agent._request", side_effect=model)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "fix arbitrary APK behavior"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertIn("本轮模型预算上限为 65000 tokens", seen[0])
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": "request"},
+                    {"role": "user", "content": "本轮模型预算上限为 65000 tokens"}]
+        for number in range(4):
+            messages.extend([{"role": "assistant", "content": "read"},
+                             {"role": "tool", "content": "result"}])
+        _compact_history(messages, [])
+        self.assertTrue(any(row.get("content") == "本轮模型预算上限为 65000 tokens"
+                            for row in messages))
+
+    def test_three_large_method_reads_keep_first_body_for_next_edit_decision(self):
+        name = "smali/example/Screen.smali"
+        path = self.root / name
+        path.parent.mkdir(parents=True)
+        body = [".class public Lexample/Screen;"]
+        for method in ("alpha", "beta", "gamma"):
+            body.extend([f".method public {method}()V", "    .locals 0",
+                         f"    # {method.upper()}_MARKER"])
+            body.extend(["    nop"] * 800)
+            body.extend(["    return-void", ".end method"])
+        path.write_text("\n".join(body) + "\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(json.dumps(payload["messages"], ensure_ascii=False))
+            number = len(seen)
+            method = ("alpha", "beta", "gamma", "alpha")
+            name_call = "read_method" if number <= 4 else "finish"
+            args = ({"path": name, "method": method[number - 1] + "()V"}
+                    if number <= 4 else {"outcome": "analysis", "summary": "done"})
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(number), "function": {"name": name_call,
+                                               "arguments": json.dumps(args)}}]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "inspect code"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertIn("ALPHA_MARKER", seen[3])
+        self.assertEqual(session.trace[3]["result"]["reused_visible_method"], "alpha()V")
+        self.assertEqual(session.trace[3]["result"]["content"], "")
 
     def test_device_tools_are_advertised_only_when_candidate_is_ready(self):
         for state, expected in (("unbuilt", set()), ("built", {"test_apk"}),

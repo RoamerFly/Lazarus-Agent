@@ -22,8 +22,8 @@ from tools.verify_exe_agent_stub import (ADB, EXE, ROOT,
 
 SOURCE = ROOT / "old_apk/Sensor-Readout-2.4.apk"
 SOURCE_SHA = "75b6eef24b1a236ca597396158d1e1089dc3879e65720c9d4703062639b80ed7"
-EXE_SHA256 = "03427d5092d1168ec1917dba31ff6183a5b52870c7859762f25b8c687c385082"
-DEFAULT_OUT = ROOT / "build/f01-v0632-sensor-persistence-flash"
+EXE_SHA256 = "83f0f60eb49b306a40955a1176f322eb0be9a2bfd715756c244bd03e41b68d06"
+DEFAULT_OUT = ROOT / "build/f01-v0633-sensor-persistence-flash"
 PROMPT = ("Sensor Readout 里，我打开传感器详情后，退出应用再次打开会回到列表。"
           "请记住上次查看的传感器，冷启动时直接回到同一详情；如果该传感器已不存在则留在列表。"
           "其他传感器查看功能保持可用。")
@@ -136,6 +136,7 @@ def main():
             env.pop(name)
     env.update(REVIVER_MODEL_URL=f"http://127.0.0.1:{model_port}",
                REVIVER_MODEL="deepseek-flash", REVIVER_MODEL_KEY="",
+               REVIVER_AGENT_MODEL_TOKEN_CAP=str(args.token_cap),
                REVIVER_PORT=str(app_port), LAZARUS_STORAGE_ROOT=str(out / "storage"),
                LAZARUS_MIGRATE_LEGACY="0", REVIVER_SDK=str(ROOT / "dist/env/android-sdk"),
                REVIVER_LAB=str(ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"),
