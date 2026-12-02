@@ -1,0 +1,192 @@
+"""Create a dated F01 proposal candidate from the current, measured artifacts.
+
+The PDF is a submission draft. It deliberately separates the current desktop
+build, historic frozen cohort, and exploratory Sensor Readout feedback loop.
+"""
+from argparse import ArgumentParser
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    HRFlowable, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_OUTPUT = ROOT / "交付/2026-12-02-当前版候选/遗留软件复活智能体-F01方案候选.pdf"
+TEAL = colors.HexColor("#076d69")
+INK = colors.HexColor("#1c353b")
+MUTED = colors.HexColor("#5a7075")
+PALE = colors.HexColor("#e8f4f1")
+WIDTH, HEIGHT = A4
+CONTENT = WIDTH - 104
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def build(output):
+    exe = ROOT / "dist/Lazarus-Agent.exe"
+    env_manifest = ROOT / "dist/env/manifest.json"
+    candidate = ROOT / "artifacts/verified/Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk"
+    cohort = ROOT / "docs/validation/f01-p1b/results.json"
+    visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-visual.json"
+    device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-device-receipt.json"
+    for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt):
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    exe_hash, env_hash, candidate_hash = map(sha256, (exe, env_manifest, candidate))
+    if candidate_hash != "50bda66e12092eb0a0c8ac5e47a7c94fff5c046e5bc8b78c801ede81f5fc7711":
+        raise ValueError("Sensor Readout candidate no longer matches verified evidence")
+    commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT).decode().strip()
+    data = json.loads(cohort.read_text(encoding="utf-8"))
+    counts = data["counts"]
+    visual = json.loads(visual_report.read_text(encoding="utf-8"))
+    device = json.loads(device_receipt.read_text(encoding="utf-8"))
+    if (not visual["passed"] or visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] != 52
+            or visual["curve"]["changed_blue_pixels"] != 719
+            or device["api"]["stdout"].strip() != "36"
+            or device["abi"]["stdout"].strip() != "x86_64"
+            or device["install"]["exit"] != 0 or device["launch"]["exit"] != 0
+            or device["crash"]["stdout"].strip()):
+        raise ValueError("Fresh simulator evidence no longer matches the proposal")
+
+    pdfmetrics.registerFont(TTFont("F01Song", "C:/Windows/Fonts/simsun.ttc", subfontIndex=0))
+    pdfmetrics.registerFont(TTFont("F01Hei", "C:/Windows/Fonts/simhei.ttf"))
+    body = ParagraphStyle("body", fontName="F01Song", fontSize=10.2, leading=16.5,
+                          spaceAfter=8, wordWrap="CJK", textColor=INK)
+    title = ParagraphStyle("title", parent=body, fontName="F01Hei", fontSize=23,
+                           leading=30, spaceAfter=11)
+    subtitle = ParagraphStyle("subtitle", parent=body, fontName="F01Hei", fontSize=13,
+                              leading=20, textColor=TEAL, spaceAfter=13)
+    head = ParagraphStyle("head", parent=body, fontName="F01Hei", fontSize=13,
+                          leading=20, textColor=TEAL, spaceBefore=12, spaceAfter=7)
+    small = ParagraphStyle("small", parent=body, fontSize=8.8, leading=13.5, spaceAfter=5)
+    center = ParagraphStyle("center", parent=body, alignment=TA_CENTER,
+                            fontName="F01Hei", fontSize=10, leading=16)
+    story = []
+
+    def p(value, style=body):
+        return Paragraph(value, style)
+
+    def section(name, content):
+        story.extend((p(name, head), p(content)))
+
+    def table(headers, rows, widths):
+        values = [[p(escape(str(item)), small) for item in row]
+                  for row in [headers, *rows]]
+        item = Table(values, colWidths=widths, repeatRows=1, hAlign="LEFT")
+        item.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), PALE),
+            ("BOX", (0, 0), (-1, -1), .5, colors.HexColor("#b9d7d2")),
+            ("LINEBELOW", (0, 0), (-1, 0), .7, TEAL),
+            ("LINEBELOW", (0, 1), (-1, -1), .3, colors.HexColor("#d8e8e4")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.extend((item, Spacer(1, 8)))
+
+    story.extend((p("F01 数智创意 · 参赛方案候选 / 2026-12-02", small),
+                  p("遗留软件复活智能体", title),
+                  p("从旧 APK 和一段自然语言需求，走到可在指定 Android 上复测的候选应用", subtitle)))
+    story.append(HRFlowable(width="100%", thickness=1.2, color=TEAL, spaceAfter=17))
+    section("面向的实际问题", "维护人员手里只有旧版 Android APK，原工程或维护者暂时不可用。换新终端后，旧应用可能被系统拒绝安装，也可能在打开某个页面、读取文件或执行操作时才出错。只调整安装门槛不能保证业务继续可用；需要按原操作要求定位问题、修改、回编、在目标设备验证，并保留下一轮反馈的入口。")
+    section("目标使用者与场景", "面向依法持有并获准修改 APK 的设备维护或现场作业团队。主演示使用团队自制的离线巡检单：旧包在 Android 16 默认安装被拒，用户要求恢复使用并记住上次选择的路线，且原说明不能丢失。使用者在导入时选目标系统、写出预期操作，随后可在对话中反馈新的故障或功能需求。该巡检单是合成场景，不代表企业实际部署。")
+    table(["使用者操作", "工作台输出及可核验点"], [
+        ["导入合法持有的 APK，选择 Android 版本", "分析包名、SDK、ABI、签名及初始运行状态"],
+        ["在对话中描述兼容问题或功能修改", "模型按需读取、搜索、编辑代码与资源，构建签名候选"],
+        ["实际点击验证，并反馈截图或报错", "设备测试、运行日志、截图、修改差异和继续修复版本链"],
+        ["确认关键操作", "下载 APK、行为报告、原包/候选/设备安装哈希"],
+    ], [CONTENT * .43, CONTENT * .57])
+    section("项目价值的测量方式", "以拿到旧 APK 到关键操作通过的总工时、成功修复率、复测次数、模型调用量、环境准备时间与回滚成本评估，不用一次启动替代功能通过。尚无真实单位试点或经核算的经济收益。")
+    story.append(PageBreak())
+
+    story.extend((p("技术路线", title), p("需求驱动的工具执行 + 独立行为验收", subtitle)))
+    table(["环节", "执行内容"], [
+        ["1 固定输入", "记录输入 SHA-256、目标 API/ABI 与预期操作。保留原包，指定每轮可观察的验收步骤。"],
+        ["2 自主分析", "模型按需列文件、搜索文本、读取资源和 smali 方法；可结合用户截图与设备运行证据判断问题。"],
+        ["3 修改和构建", "受限工作区中执行有前置哈希的精确修改，Apktool 回编、对齐、签名。错误与预算状态返回对话。"],
+        ["4 设备试验", "在选定环境安装候选，启动、点击、读取界面和应用日志，也可截屏给支持视觉输入的模型。"],
+        ["5 独立验收", "另行执行固定行为断言，区分已构建、已安装启动及行为通过；核对下载包与设备安装包哈希。"],
+        ["6 反馈续修", "失败保持试验候选和诊断，下一轮从明确版本继续；成功版本及差异可追溯。"],
+    ], [85, CONTENT - 85])
+    section("工程创新点", "把开放自然语言需求与受限工具调用、可回退的 APK 版本链以及模型外部的设备行为验收连成一个闭环。模型可以分析未预先写死的操作需求，工具只允许访问当前任务工作区；候选是否满足用户目标由设备操作与固定断言核验，而不是让模型自行宣称成功。")
+    section("依赖与适用边界", "项目自研对话编排、编辑约束、构建/试验协调与独立验收。解包回编依赖 Apktool，设备操作依赖 Android SDK，智能分析可接入 DeepSeek Flash 等兼容接口。缺失目标 ABI 的原生机器码、已经停服的后台、受保护逻辑与未知业务数据不保证自动修复；签名变化和数据迁移应由持有方审核。")
+    story.append(PageBreak())
+
+    story.extend((p("已测证据", title), p("分别报告冻结评测、探索性反馈与当前程序", subtitle)))
+    section("冻结的跨应用评测（历史批次 P1B）", "DeepSeek Flash 在 Android 16 / API 36 x86_64 专用模拟器运行 42 轮并保存全部终态。该批正例 "
+            f"{counts['agent_positives']}/18、主案例 {counts['primary']}/3、反例明确拒绝 {counts['agent_negative_rejected']}/6、错误验收 {counts['agent_false_acceptances']}/6；独立留出任务 {data['held_out_passes']}/3。"
+            f"主案例未达预设 3/3，联合门槛未通过。同模型一次构建对照为 {counts['one-build_positive_cases']}/6，因此不能宣称多轮 Agent 普遍优于单次构建。")
+    section("真实旧应用的反馈续修（探索性）", "Sensor Readout 2.4 原包 targetSdk 17，在 Android 16 默认安装被拒。首轮 Flash 候选可启动，但高分辨率详情页图例与采样率不可见。续修时工作台让 Flash 使用设备点击、截图和日志工具，恢复上轮草稿并构建候选；6 次模型请求、68,809 tokens。工作台导出、设备安装回读与候选 SHA-256 一致。该轮使用已有模型草稿和补充提示，属于探索性案例，不能作为冻结对照中的胜率。")
+    table(["独立设备复测", "观察结果"], [
+        ["API 36 x86_64，重新冷启动模拟器", "安装与启动通过，进入加速度详情页，崩溃缓冲区为空"],
+        ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 719 像素"],
+        ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
+    ], [CONTENT * .47, CONTENT * .53])
+    section("当前 Windows 候选", f"源码当前提交 {commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。227 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。EXE 的应用实现对应 cf5c0d7，后续提交仅增加评测脚本与文档。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
+    story.append(PageBreak())
+
+    story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
+    section("使用与迁移", "Windows 桌面程序导入 APK 后选择 Android 版本，离线兼容规则可在不启用模型时使用；复杂需求需配置兼容模型接口。便携目录随附 Java、Android SDK、Apktool 与 WebView2 依赖，模拟器镜像和工具体积较大。用户应保留完整 dist/env 目录并按运行设备准备磁盘与加速能力。模拟器实测范围为 API 36 x86_64；只含 ARM 原生库的应用需相应 ARM 环境。")
+    section("评审复核入口", "公开源码提供任务协议、独立验收器、失败记录和差异审查。团队自制样本可随包提供；第三方 Sensor Readout APK 与私有设备日志只用于本机复测，许可核清前不放入公开交付包。评委可分别核对程序哈希、输入与候选哈希、模拟器安装行为和固定评测分母。")
+    table(["下一步", "完成凭据"], [
+        ["Android 16 ARM64 真机", "重连并授权后，验证同一候选的安装、详情页与真实传感器读数"],
+        ["同条件模型对照", "固定同源输入、提示、设备、预算与断言，记录 Agent 与一次构建的所有终态"],
+        ["非开发者试用", "实际试用人的步骤、耗时、卡点与求助；当前未取得"],
+        ["最终同版交付", "从冻结源码重建 EXE，重录实际操作视频，更新 PDF 和哈希清单，登录后台核对字段并保留提交回执"],
+    ], [CONTENT * .37, CONTENT * .63])
+    section("试点与团队", "先在有修改授权的非生产离线应用做小范围试点，固定关键操作和数据备份/回退流程，再比较人工维护与智能体辅助的总成本。参赛队伍重邮GGBond，成员刘飞扬，单位重庆邮电大学；研发与材料整理使用 AI 辅助，开源工具与模型服务为外部依赖。")
+    story.append(p('源码：<a href="https://github.com/RoamerFly/Lazarus-Agent" color="#076d69">RoamerFly/Lazarus-Agent</a>　赛事：<a href="https://wangxinbei.taiji.com.cn/tracks" color="#076d69">网信杯 F01 赛道</a>', small))
+
+    def decorate(canvas, doc):
+        canvas.saveState()
+        canvas.setFillColor(TEAL)
+        canvas.rect(0, HEIGHT - 8, WIDTH, 8, stroke=0, fill=1)
+        canvas.setFont("F01Hei", 8.5)
+        canvas.setFillColor(MUTED)
+        canvas.drawString(52, HEIGHT - 31, "中国电科网信杯 / F01 数智创意")
+        canvas.drawRightString(WIDTH - 52, HEIGHT - 31, "重邮GGBond · 方案候选")
+        canvas.setStrokeColor(colors.HexColor("#cedfda"))
+        canvas.line(52, 43, WIDTH - 52, 43)
+        canvas.setFont("F01Song", 8)
+        canvas.drawString(52, 29, "2026-12-02 · 当前源码与设备证据；最终提交前须再冻结")
+        canvas.drawRightString(WIDTH - 52, 29, str(doc.page))
+        canvas.restoreState()
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    document = SimpleDocTemplate(str(output), pagesize=A4, rightMargin=52, leftMargin=52,
+                                 topMargin=55, bottomMargin=57, title="遗留软件复活智能体 F01 方案候选")
+    document.build(story, onFirstPage=decorate, onLaterPages=decorate)
+    manifest = {"output": str(output), "sha256": sha256(output), "source_commit_at_generation": commit,
+                "app_implementation_commit": "cf5c0d7", "exe_sha256": exe_hash,
+                "env_manifest_sha256": env_hash, "candidate_sha256": candidate_hash,
+                "p1b_results_sha256": sha256(cohort), "emulator_visual_report_sha256": sha256(visual_report),
+                "emulator_device_receipt_sha256": sha256(device_receipt),
+                "status": "submission-draft; physical ARM64 and final video pending"}
+    output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                                          encoding="utf-8")
+    print(json.dumps(manifest, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    build(parser.parse_args().output)
