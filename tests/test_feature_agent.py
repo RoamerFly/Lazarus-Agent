@@ -111,6 +111,8 @@ class WorkspaceTests(unittest.TestCase):
 
         def model(url, payload, key, **kwargs):
             self.assertEqual(payload["thinking"], {"type": "enabled"})
+            kwargs["observe_usage"]({"prompt_tokens": 10, "completion_tokens": 3,
+                                      "total_tokens": 13}, "deepseek-flash", None)
             if len(responses) == 3:
                 self.assertIn("compile failed", payload["messages"][-1]["content"])
                 self.assertEqual(payload["messages"][-2]["reasoning_content"], "provider-continuation")
@@ -138,5 +140,9 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "candidate")
         self.assertEqual((self.root/"out/candidate.apk").read_bytes(), b"signed")
         self.assertEqual(len(build_calls), 2)
+        self.assertEqual(result["model_calls"], len(responses))
+        self.assertEqual(result["model_usage"], {"prompt_tokens": 70,
+                                                   "completion_tokens": 21, "total_tokens": 91})
+        self.assertEqual(result["build_count"], 2)
         self.assertFalse(result["tool_trace"][2]["ok"])
         self.assertNotIn("provider-continuation", (self.root/"out/agent-trace.json").read_text(encoding="utf-8"))

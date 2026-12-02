@@ -106,6 +106,16 @@ class Session:
         self.outcome = None
         self.lookup = None
         self.lookup_count = 0
+        self.model_calls = 0
+        self.model_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+    def observe_model_usage(self, usage, model, fingerprint):
+        if not isinstance(usage, dict):
+            return
+        for key in self.model_usage:
+            value = usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                self.model_usage[key] += value
 
     @property
     def workspace(self):
@@ -237,13 +247,18 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
     definitions = tool_definitions(tester is not None, supports_lookup(config))
     allowed = {tool["function"]["name"] for tool in definitions}
     session = Session(None, source, output, tools, api, facts, progress, tester)
-    session.lookup = lambda query: lookup_error(config, query)
+    def lookup(query):
+        session.model_calls += 1
+        return lookup_error(config, query, observe_usage=session.observe_model_usage)
+
+    session.lookup = lookup
     with session.stack:
         try:
             _loop(session, messages, definitions, allowed, config, progress)
             result = {**session.outcome, "model": config["model"], "kind": "agent-patch",
                       "tool_trace": [{"tool": row["tool"], "ok": row["ok"]} for row in session.trace],
-                      "source_sha256": expected_hash}
+                      "source_sha256": expected_hash, "model_calls": session.model_calls,
+                      "model_usage": session.model_usage, "build_count": session.build_count}
             if session.outcome["outcome"] == "candidate":
                 with tempfile.TemporaryDirectory(dir=output.parent, prefix="publish-") as temporary:
                     staged = Path(temporary) / "candidate.apk"
@@ -274,7 +289,9 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
             (output.parent / "agent-trace.json").write_text(
                 json.dumps({"model": config["model"], "source_sha256": expected_hash,
                             "outcome": session.outcome, "tools": session.trace,
-                            "changes": session.changes()}, ensure_ascii=False, indent=2),
+                            "changes": session.changes(), "model_calls": session.model_calls,
+                            "model_usage": session.model_usage, "build_count": session.build_count},
+                           ensure_ascii=False, indent=2),
                 encoding="utf-8")
 
 
@@ -290,9 +307,10 @@ def _loop(session, messages, definitions, allowed, config, progress):
         from model_feedback import text_context_size
         if text_context_size(messages) > 240000:
             raise ModelToolError("本轮上下文已达上限，请缩小需求范围后继续")
+        session.model_calls += 1
         reply = _request(config["url"], {"model": config["model"], "messages": messages, "tools": definitions,
                                         "tool_choice": "auto", "temperature": 0, "max_tokens": 4096, **options},
-                         config["key"], timeout=60)
+                         config["key"], timeout=60, observe_usage=session.observe_model_usage)
         content = reply.get("content")
         if isinstance(content, str) and content.strip():
             progress(content.strip()[:1800])
