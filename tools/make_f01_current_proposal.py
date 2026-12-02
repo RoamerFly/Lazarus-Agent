@@ -47,9 +47,9 @@ def build(output):
     cohort = ROOT / "docs/validation/f01-p1b/results.json"
     visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-visual.json"
     device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json"
-    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r2.json"
-    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r2.json"
-    test_report = ROOT / "build/f01-pytest-2026-12-02-r2.xml"
+    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r3.json"
+    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r3.json"
+    test_report = ROOT / "build/f01-pytest-2026-12-02-r3.xml"
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
                  portable_receipt, exe_selftest, test_report):
         if not path.is_file():
@@ -80,7 +80,7 @@ def build(output):
             or "list_methods" not in selftest["agent_tools"]):
         raise ValueError("Desktop or portable self-test evidence no longer matches the proposal")
     suites = ET.parse(test_report).getroot().find("testsuite")
-    if suites is None or (int(suites.get("tests", "0")) != 232 or
+    if suites is None or (int(suites.get("tests", "0")) != 233 or
                           any(int(suites.get(key, "0")) for key in ("failures", "errors", "skipped"))):
         raise ValueError("当前单元测试回执与方案不一致")
 
@@ -155,13 +155,13 @@ def build(output):
             f"{counts['agent_positives']}/18、主案例 {counts['primary']}/3、反例明确拒绝 {counts['agent_negative_rejected']}/6、错误验收 {counts['agent_false_acceptances']}/6；独立留出任务 {data['held_out_passes']}/3。"
             f"主案例未达预设 3/3，联合门槛未通过。同模型一次构建对照为 {counts['one-build_positive_cases']}/6，因此不能宣称多轮 Agent 普遍优于单次构建。")
     section("真实旧应用的反馈续修（探索性）", "Sensor Readout 2.4 原包 targetSdk 17，在 Android 16 默认安装被拒。首轮 Flash 候选可启动，但高分辨率详情页图例与采样率不可见。续修时工作台让 Flash 使用设备点击、截图和日志工具，恢复上轮草稿并构建候选；6 次模型请求、68,809 tokens。工作台导出、设备安装回读与候选 SHA-256 一致。该轮使用已有模型草稿和补充提示，属于探索性案例，不能作为冻结对照中的胜率。")
-    section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 改为 Flash 非思考模式、40,000 token 限额，Agent 用量 42,341，仍无修改或构建，按预注册规则未运行对照组。三批没有新候选或设备验收，不能证明 Agent 优于一次构建。v3 后的通用目录搜索与工具分阶段展示仅通过离线回归。")
+    section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 的 Agent 用量 42,341，v4 为 32,418，仍无修改或构建，按预注册规则未运行两批对照组。四批没有新候选或设备验收，不能证明 Agent 优于一次构建。v4 后的通用历史压缩改动仅通过离线回归。")
     table(["独立设备复测", "观察结果"], [
         ["API 36 x86_64，重新冷启动模拟器", "安装与启动通过，进入加速度详情页，崩溃缓冲区为空"],
         ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 719 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
-    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。232 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
+    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。233 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
@@ -170,7 +170,7 @@ def build(output):
     section("官方提交格式", "官网 F01 提交页将“申报书及支撑材料”列为必填压缩包，提示包内仅含 Word、PDF、JPG；“其他材料”用于视频、PPT。正式 DOCX 申报书模板仅限审核通过的报名队伍下载，当前尚未取得。此四页 PDF 是支撑方案候选，含源码与 JSON 的独立复核 ZIP 不能直接作为该必填栏位上传；最终以登录后的实际校验为准。")
     table(["下一步", "完成凭据"], [
         ["Android 16 ARM64 真机", "重连并授权后，验证同一候选的安装、详情页与真实传感器读数"],
-        ["同条件模型对照", "三批均未出包，v3 未运行对照组；需在新任务冻结成功标准后再验证"],
+        ["同条件模型对照", "四批均未出包，v3/v4 未运行对照组；需在新任务冻结成功标准后再验证"],
         ["非开发者试用", "实际试用人的步骤、耗时、卡点与求助；当前未取得"],
         ["最终同版交付", "按官方 DOCX 模板填报并另打仅含合规格式的申报 ZIP；重录同版视频，登录后台核对并留回执"],
     ], [CONTENT * .37, CONTENT * .63])
