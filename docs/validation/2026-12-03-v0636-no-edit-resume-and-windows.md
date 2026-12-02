@@ -6,7 +6,7 @@
 
 使用**自有计时器 APK 与本地脚本端点**做两项打包版验证，真实模型调用为零：
 
-1. `tools/verify_exe_no_edit_resume_stub.py` 令首轮只读 `MainActivity` 方法列表，然后故意使模型端点报错。工作台显示红色失败信息并保留无编辑分析轨迹；点续修后，下一轮请求实际带有 245 字符的方法定位摘要，随后正常结束分析。回执 `build/f01-v0636-no-edit-resume-stub/receipt.json` SHA-256 `24dbcbc121e056c92c9910294a99f12ec8b38e3c679676e25694c9095ed722f8`。
+1. `tools/verify_exe_no_edit_resume_stub.py` 令首轮只读 `MainActivity` 方法列表，然后故意使模型端点报错。工作台 API 返回红色失败信息并保留无编辑分析轨迹；脚本通过与“继续修复”按钮相同的消息接口发送续修请求，下一轮实际收到 245 字符的方法定位摘要，随后正常结束分析。本项是 API 级验证，没有人工点击界面。回执 `build/f01-v0636-no-edit-resume-stub/receipt.json` SHA-256 `24dbcbc121e056c92c9910294a99f12ec8b38e3c679676e25694c9095ed722f8`。
 2. 现有本地工具协议桩在同一 EXE 上完成自有计时器改字、回编、Android 16 模拟器安装与独立行为验收，候选 SHA-256 `427b7712ed8cc01070b05f53fb8aa203a508e30c8759fde3d5502ba53e76d810`，状态 `behavior-verified`。回执 `build/f01-v0636-final-agent-stub/receipt.json` SHA-256 `e84a46b6f9ab9a84c8970e75ddc8404d5d90acb8a120f5d1e05725f586aa836e`。测试结束时 ADB 无设备。
 
 这两项验证证明打包后的续修和工具链协议运行，**不证明真实 Flash 会自动完成复杂功能改造**；v0.6.36 尚未进行真实模型续修。
