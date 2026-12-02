@@ -99,7 +99,16 @@ def test_key(env):
 
 def _tool_temp_root() -> Path:
     """Return a Windows tool-safe staging path (aapt/zipalign reject Unicode paths)."""
-    candidates = [os.environ.get("REVIVER_TOOL_TEMP", ""), tempfile.gettempdir()]
+    candidates = [os.environ.get("REVIVER_TOOL_TEMP", "")]
+    if os.name == "nt":
+        # Portable storage may live on a drive other than C: under a Unicode
+        # directory.  The Android CLI cannot use that path, so stage under an
+        # ASCII directory on the same drive before trying system TEMP.
+        storage = os.environ.get("REVIVER_TEMP_ROOT", "")
+        drive = re.match(r"^([A-Za-z]:)[\\/]", storage)
+        if drive:
+            candidates.append(drive.group(1) + r"\Lazarus-Agent-tool-temp")
+    candidates.append(tempfile.gettempdir())
     if os.name == "nt":
         candidates.append(r"C:\Temp")
     for candidate in candidates:
@@ -107,7 +116,10 @@ def _tool_temp_root() -> Path:
             root = Path(candidate).absolute() / "Lazarus-Agent-work"
             if not str(root).isascii():
                 continue
-            root.mkdir(parents=True, exist_ok=True)
+            try:
+                root.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                continue
             return root
     raise RuntimeError("Android build tools require an ASCII TEMP path; set REVIVER_TOOL_TEMP to an ASCII directory")
 

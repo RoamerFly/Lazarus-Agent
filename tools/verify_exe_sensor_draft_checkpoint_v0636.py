@@ -82,21 +82,27 @@ class FinishStub(BaseHTTPRequestHandler):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--exe", type=Path, default=EXE)
+    parser.add_argument("--exe-sha256", default=EXE_SHA256)
+    parser.add_argument("--auto-tool-temp", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
-    if not out.is_relative_to((ROOT / "build").resolve()) or out.exists() or sha(EXE) != EXE_SHA256:
+    exe = args.exe.resolve(strict=True)
+    if not out.is_relative_to((ROOT / "build").resolve()) or out.exists() or sha(exe) != args.exe_sha256:
         raise ValueError("Expected a fresh output directory and frozen EXE")
     if subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15).stdout.strip() != b"List of devices attached":
         raise RuntimeError("Another ADB device is connected")
     trace = PRIOR / "storage/data/jobs" / JOB_ID / "feature-candidates" / DRAFT_ID / "agent-trace.json"
     if not trace.is_file() or not json.loads(trace.read_text(encoding="utf-8")).get("changes"):
         raise RuntimeError("Real Flash draft is unavailable")
-    if shutil.disk_usage(Path(os.environ.get("SystemDrive", "C:") + "\\")).free < 1_000_000_000:
-        raise RuntimeError("系统盘空闲空间不足 1 GB，先释放空间再验证桌面 EXE")
     out.mkdir(parents=True)
     shutil.copytree(PRIOR / "storage", out / "storage")
     temp = out / "tmp"
     temp.mkdir()
+    tool_temp = Path(out.anchor) / "Lazarus-Agent-TestTemp-v0636"
+    if not str(tool_temp).isascii():
+        raise ValueError("Test drive must have an ASCII root")
+    tool_temp.mkdir(exist_ok=True)
     model_port, app_port = free_port(), free_port()
     while model_port == app_port:
         app_port = free_port()
@@ -108,19 +114,23 @@ def main():
     for name in list(env):
         if name.startswith(("REVIVER_MODEL", "REVIVER_AGENT_MODEL", "LAZARUS_")):
             env.pop(name)
+    env.pop("REVIVER_TOOL_TEMP", None)
     env.update(REVIVER_MODEL_URL=f"http://127.0.0.1:{model_port}",
                REVIVER_MODEL="local-finish-stub", REVIVER_MODEL_KEY="",
                REVIVER_PORT=str(app_port), LAZARUS_STORAGE_ROOT=str(out / "storage"),
                LAZARUS_MIGRATE_LEGACY="0", REVIVER_SDK=str(ROOT / "dist/env/android-sdk"),
                REVIVER_LAB=str(ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"),
                JAVA_HOME=str(ROOT / "dist/env/jre"), TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
+    if not args.auto_tool_temp:
+        env["REVIVER_TOOL_TEMP"] = str(tool_temp)
     launch_log = (out / "exe-launch.log").open("wb")
-    process = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=env,
+    process = subprocess.Popen([str(exe)], cwd=exe.parent, env=env,
                                stdin=subprocess.DEVNULL, stdout=launch_log,
                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
-    receipt = {"exe_sha256": EXE_SHA256, "source_sha256": SOURCE_SHA256,
+    receipt = {"exe_sha256": args.exe_sha256, "source_sha256": SOURCE_SHA256,
                "base_sha256": BASE_SHA256, "draft_id": DRAFT_ID,
-               "model": "local-finish-stub", "real_model_calls": 0}
+               "model": "local-finish-stub", "real_model_calls": 0,
+               "tool_temp_mode": "auto" if args.auto_tool_temp else "explicit"}
     try:
         base = f"http://127.0.0.1:{app_port}"
         deadline = time.monotonic() + 180
