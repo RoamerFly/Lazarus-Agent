@@ -16,6 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PDF = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31-flash-feedback.pdf"
+GUIDE = ROOT / "初赛复核说明.md"
 VIDEO = ROOT / "build/f01-r10-sensor-ui-video/同版界面操作精剪.mp4"
 EXE = ROOT / "dist/Lazarus-Agent.exe"
 WINDOWS_ZIP = ROOT / "交付/2026-12-03-当前版候选/Lazarus-Agent-windows-x64-online-v0.6.31.zip"
@@ -29,6 +30,8 @@ FLASH_RECOVERED_APK = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/recovered
 FLASH_FINAL_RECEIPT = ROOT / "build/f01-exe-feedback-flash-v0631-final/receipt.json"
 FLASH_FINAL_TRACE = ROOT / "build/f01-exe-feedback-flash-v0631-final/storage/data/jobs/191632cb66174d83bde0de8922824321/feature-candidates/55b21f4f1855471983151d2c5e42664e/agent-trace.json"
 FLASH_FINAL_APK = ROOT / "build/f01-exe-feedback-flash-v0631-final/repaired-candidate.apk"
+FLASH_SOURCE_APK = ROOT / "fixtures/tea-timer/tea-timer-en.apk"
+FLASH_FIRST_APK = ROOT / "build/f01-exe-feedback-flash-v0631-final/first-candidate.apk"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
@@ -44,6 +47,8 @@ EXPECTED = {
     FLASH_FINAL_RECEIPT: "053479e1fa32abb9383b935aa43d38bf433963d9d30296b9616648e8cc0606c8",
     FLASH_FINAL_TRACE: "bd30ac9ece55d8cd782a7bd6d5bca2724b7728ad094342417ca4f0870cde5f62",
     FLASH_FINAL_APK: "5c83df7af0ef3db3ee7ea86b8891421be290a2898015dfb22fd19ba7fc3430ae",
+    FLASH_SOURCE_APK: "1476a30063a68f27a2e3c10d3d99383aeee0afbf5177e09fbc44f36cc6f237da",
+    FLASH_FIRST_APK: "f94ef45394ef38cd0e2dfd29d1137fe161374ef709830539ebf4855363f6fc2a",
 }
 SKIP_PREFIXES = (".github/", "old_apk/", "dist/", "build/", "artifacts/", "交付/")
 SKIP_FILES = frozenset({"AGENTS.md", ".gitignore"})
@@ -98,6 +103,8 @@ def build(output: Path) -> dict:
         raise RuntimeError("Commit and push the current source before freezing review material")
     if git("rev-parse", "HEAD").strip() != git("rev-parse", "@{upstream}").strip():
         raise RuntimeError("Push the current commit before freezing review material")
+    if GUIDE.read_bytes().replace(b"\r\n", b"\n") != git("show", "HEAD:初赛复核说明.md"):
+        raise ValueError("Review guide differs from the pushed source commit")
     for path, expected in EXPECTED.items():
         if not path.is_file() or file_digest(path) != expected:
             raise ValueError("Frozen release or evidence changed: " + str(path))
@@ -129,7 +136,9 @@ def build(output: Path) -> dict:
     final = json.loads(FLASH_FINAL_RECEIPT.read_text(encoding="utf-8"))
     final_trace = json.loads(FLASH_FINAL_TRACE.read_text(encoding="utf-8"))
     live_tools = [row.get("tool") for row in final_trace["tools"] if row.get("ok") is True]
-    if (final["exe_sha256"] != EXPECTED[EXE] or final["real_model_calls"] != 9
+    if (final["exe_sha256"] != EXPECTED[EXE] or final["source_sha256"] != EXPECTED[FLASH_SOURCE_APK]
+            or final["first"]["candidate_sha256"] != EXPECTED[FLASH_FIRST_APK]
+            or final["real_model_calls"] != 9
             or final["real_model_reported_tokens"] != 41196 or final["stub_error"] is not None
             or final["first"]["acceptance_status"] != "incomplete"
             or final["second"]["acceptance_status"] != "behavior-verified"
@@ -157,12 +166,15 @@ def build(output: Path) -> dict:
             "早期 Flash 草稿由真实模型修改、回编和设备点击；其 APK 由固定收尾恢复，不能称完整自主续修。"
             "新增的发布版 EXE 试验让真实 Flash 根据设备截图自行编辑、回编、安装、点击并结束；"
             "独立验收四步通过，但只覆盖自有纯 Java 样本与 Android 16 x86_64 模拟器。"
+            "示例目录依次提供该试验的原包、首轮失败候选和第二轮修复候选，"
+            "可用本包根目录的《初赛复核说明.md》按哈希和界面复跑。"
             "Sensor Readout 的第三方 APK 只在本机测试；模拟器证据见源码内的验证文档。"
             "Android 16 ARM64 真机和非开发者试用仍待补。\n\n"
             "本附件不是官网必填的申报书压缩包。官方 F01 DOCX 模板尚未取得，"
             "四页方案 PDF 不能代替该模板。\n")
     files = {
         "评审说明.md": note.encode("utf-8"),
+        "初赛复核说明.md": GUIDE.read_bytes(),
         "F01-当前源码.zip": source,
         PDF.name: PDF.read_bytes(),
         "同版工作台页面演示.mp4": VIDEO.read_bytes(),
@@ -175,6 +187,8 @@ def build(output: Path) -> dict:
         "证据/EXE-真实Flash反馈-回执.json": FLASH_FINAL_RECEIPT.read_bytes(),
         "证据/EXE-真实Flash反馈-轨迹.json": FLASH_FINAL_TRACE.read_bytes(),
         "示例/自有茶水计时器-Android16-x86_64.apk": FLASH_RECOVERED_APK.read_bytes(),
+        "示例/自有茶水计时器-原包.apk": FLASH_SOURCE_APK.read_bytes(),
+        "示例/自有茶水计时器-首轮失败候选.apk": FLASH_FIRST_APK.read_bytes(),
         "示例/自有茶水计时器-Flash反馈自主候选.apk": FLASH_FINAL_APK.read_bytes(),
     }
     checksums = {name: digest(data) for name, data in files.items()}
