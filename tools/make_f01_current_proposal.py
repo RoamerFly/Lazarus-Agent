@@ -54,9 +54,14 @@ def build(output):
     offline_candidate = ROOT / "build/f01-r9-sensor-workbench/exported.apk"
     offline_api = ROOT / "build/f01-r9-sensor-workbench/receipt.json"
     offline_functional = ROOT / "build/f01-r9-sensor-functional/receipt.json"
+    p01_trial = ROOT / "build/f01-review/0615-P1B评审包 解压复测/P1B 前瞻复验/评测记录/P01-agent-1"
+    p01_result, p01_acceptance, p01_trace, p01_candidate = (
+        p01_trial / name for name in ("result.json", "acceptance.json", "agent-trace.json", "candidate.apk")
+    )
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
                  portable_receipt, exe_selftest, desktop_smoke, test_report,
-                 offline_candidate, offline_api, offline_functional):
+                 offline_candidate, offline_api, offline_functional,
+                 p01_result, p01_acceptance, p01_trace, p01_candidate):
         if not path.is_file():
             raise FileNotFoundError(path)
     exe_hash, env_hash, candidate_hash = map(sha256, (exe, env_manifest, candidate))
@@ -68,6 +73,17 @@ def build(output):
         cwd=ROOT).decode().strip()
     data = json.loads(cohort.read_text(encoding="utf-8"))
     counts = data["counts"]
+    p01 = json.loads(p01_result.read_text(encoding="utf-8"))
+    p01_check = json.loads(p01_acceptance.read_text(encoding="utf-8"))
+    p01_steps = json.loads(p01_trace.read_text(encoding="utf-8"))["tools"]
+    p01_hash = sha256(p01_candidate)
+    if (p01.get("build_attempts") != 2 or p01.get("behavior_verified") is not True
+            or p01_check.get("status") != "behavior-verified"
+            or p01_check.get("candidate_sha256") != p01_hash
+            or p01_hash != "849c1d09545c7b413f39df5dd9d0bf3c42a6a9a6f35496a6046a49848ed4ee97"
+            or not any("Field Route keeps stopping" in str(row.get("result", "")) for row in p01_steps)
+            or next((row.get("state") for row in data["rows"] if row.get("trial") == "P01-one-build-1"), None) != "passed"):
+        raise ValueError("P01 feedback trace or one-build comparison no longer matches the proposal")
     visual = json.loads(visual_report.read_text(encoding="utf-8"))
     device = json.loads(device_receipt.read_text(encoding="utf-8"))
     portable = json.loads(portable_receipt.read_text(encoding="utf-8"))
@@ -192,14 +208,10 @@ def build(output):
     section("冻结的跨应用评测（历史批次 P1B）", "DeepSeek Flash 在 Android 16 / API 36 x86_64 专用模拟器运行 42 轮并保存全部终态。该批正例 "
             f"{counts['agent_positives']}/18、主案例 {counts['primary']}/3、反例明确拒绝 {counts['agent_negative_rejected']}/6、错误验收 {counts['agent_false_acceptances']}/6；独立留出任务 {data['held_out_passes']}/3。"
             f"主案例未达预设 3/3，联合门槛未通过。同模型一次构建对照为 {counts['one-build_positive_cases']}/6，因此不能宣称多轮 Agent 普遍优于单次构建。")
+    section("冻结批次中的具体反馈续修", "自制离线巡检单 P01 的一次 Flash 轨迹中，首次候选完成构建和安装，但冷启动显示应用持续停止；智能体再读代码、修改 smali、二次构建。第二候选在 Android 16 点击南北路线及两次冷启动后保留选择与原说明，独立验收通过。该题 Agent 三次重复仅两次通过，同模型一次构建对照也通过；此例展示反馈续修过程，不构成多轮优势结论。")
     section("真实旧应用的反馈续修（探索性）", "Sensor Readout 2.4 原包 targetSdk 17，在 Android 16 默认安装被拒。首轮 Flash 候选可启动，但高分辨率详情页图例与采样率不可见。续修时工作台让 Flash 使用设备点击、截图和日志工具，恢复上轮草稿并构建候选；6 次模型请求、68,809 tokens。工作台导出、设备安装回读与候选 SHA-256 一致。该轮使用已有模型草稿和补充提示，属于探索性案例，不能作为冻结对照中的胜率。")
     section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 的 Agent 用量 42,341，v4 为 32,418，仍无修改或构建，按预注册规则未运行两批对照组。四批没有新候选或设备验收，不能证明 Agent 优于一次构建。v4 后的通用历史压缩改动仅通过离线回归。")
     section("当前程序的离线后端流程", f"当前 EXE 的本地工作台 API 导入 Sensor Readout 2.4 并选择 Android 16。原包默认安装被拒，离线规则修复后系统旧版提示被关闭，目标窗口进入前台。导出 APK SHA-256 {offline_hash}，与工作台回执一致。同一文件另在全新 API 36 x86_64 模拟器安装，点开加速度详情页，前台、画面及进程均已核对，限定日志未见崩溃。该轮不调用模型，证明基础兼容链路，不证明任意自然语言功能修复。本版未重新点击浏览器或原生 WebView 按钮；此前的界面截图属于上一版程序。")
-    table(["独立设备复测", "观察结果"], [
-        ["API 36 x86_64，重新冷启动模拟器", "安装与启动通过，进入加速度详情页，限定进程日志未见崩溃"],
-        ["当前导出包的功能截图", "传感器列表可见；加速度详情显示图表、坐标轴、X/Y/Z 图例与采样率，未量化当前版图表帧差"],
-        ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
-    ], [CONTENT * .47, CONTENT * .53])
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
@@ -246,6 +258,10 @@ def build(output):
                 "offline_api_receipt_sha256": sha256(offline_api),
                 "offline_functional_receipt_sha256": sha256(offline_functional),
                 "offline_candidate_sha256": offline_hash,
+                "p01_result_sha256": sha256(p01_result),
+                "p01_acceptance_sha256": sha256(p01_acceptance),
+                "p01_trace_sha256": sha256(p01_trace),
+                "p01_candidate_sha256": p01_hash,
                 "status": "submission-draft; physical ARM64 and final video pending"}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
