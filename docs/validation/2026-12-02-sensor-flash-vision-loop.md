@@ -1,0 +1,30 @@
+# Sensor Readout：真实 Flash 视觉反馈续修（探索性）
+
+日期：2026-12-02。此记录在[冻结的反馈任务](../science-superpowers/preregistrations/2026-11-29-f01-sensor-feedback.md)之后追加了明确的续修提示和截图工具，属于工程探索性验证，**不并入原冻结评测或同条件对照的成绩**。样本为本机 `old_apk/Sensor-Readout-2.4.apk`，SHA-256 `75b6eef24b1a236ca597396158d1e1089dc3879e65720c9d4703062639b80ed7`。模型只用 DeepSeek `deepseek-flash`，密钥未进入仓库或交付物。
+
+## 失败证据与能力补全
+
+原版 targetSdk 17，在 Android 16 默认安装被拒。首轮真实 Flash 候选可以安装和查看传感器，但高分辨率详情页的图例、采样率不可见。模型在此前真实失败草稿 ID `66782e6ad5a4486f8b2cd0b81ee6b372` 中自行删除 `ReadoutActivity.onTick` 的重复 `setContentView`；这组修改经离线构建与模拟器复核有效，但当轮未构建发布。
+
+工作台新增通用 `capture_screen` 工具：仅提供给已安装当前候选且支持视觉输入的模型，在专用测试设备截取当前画面，压缩到最长边 1280 像素、最多 2 MB；每轮最多三张。设备当前图像作为模型视觉消息发送，工具轨迹只保存截图文件名、尺寸和 SHA-256，不存 base64。模型可结合 `device_action` 的界面树和 `read_runtime_evidence` 的应用 PID 日志检查画布、图表、图片和弹窗。构建预算到达时的收尾判断也会带入最后一张截图及运行日志是否含 `FATAL EXCEPTION` 的摘要；没有足够行为证据时不能直接发布。
+
+在真实模型前，使用**无模型 API 的工具调用桩**对同一 Flash 修改草稿做工作台完整回放：自动构建、模拟器安装、点击加速度条目、截图、读运行日志、结束、候选 HTTP 下载。候选、文件和下载 SHA-256 均为 `86239fce982f286496a0dd8b3084fa99678831ad66fd7e43c7bfe484cdb6f918`，截图 `device-screen-1.jpg` 可见 X/Y/Z 图例及采样率。回执在忽略目录 `build/f01-p1c-static/offline-screen-replay-receipt.json`，模型用量为 0；**这只证明工具链，不算真实智能体成绩**。
+
+## 真实 Flash 工作台续修
+
+实验性用户指令为：从上轮已经修改的草稿继续，基于自动构建结果调用 `test_apk`、点击加速度条目、`capture_screen` 查看图表和图例，再读运行日志；证据足够则 `finish candidate`，否则如实结束。试验进程设置 70,000 token 总上限，首轮候选和已修改草稿的哈希保持不变。这条附加指令与原冻结反馈不同，所以本轮单独报告。
+
+真实运行轨迹 ID `1791f7444ec34e559e6eb8e54f50f966` 保存在本机忽略目录 `build/f01-p1c-static/flash-workbench-storage/data/jobs/2ab1f882aeff40dd8d4be6b76f7948fa/feature-candidates/`。工作台从原 Flash 草稿恢复两个文件的修改，自动构建一次；Flash 自行调用 `test_apk`、`device_action tap_text`、`capture_screen`、`read_runtime_evidence`，最终调用 `finish candidate`。共 6 次模型请求，供应商报告 prompt 67,691、completion 1,118、total 68,809 tokens。轨迹中的截图工具成功，截图 SHA-256 `af59d499f691da22ba4e0f0e4ffa8667067267ea6d60f9e03d2df1d5c06cbfe7`；轨迹 JSON 不含截图 base64。
+
+工作台发布候选 SHA-256 `50bda66e12092eb0a0c8ac5e47a7c94fff5c046e5bc8b78c801ede81f5fc7711`。模拟器为 Android 16 / API 36 x86_64；安装包回读哈希与候选一致，安装、启动退出码均为 0。模型点击加速度条目后，UI 树中采样率 `Samplerate: 1/100 ms` 可见；设备截图还可见 X/Y/Z 图例、曲线和采样率分别处于图表与页脚。模型读到的应用 PID 日志未显示该次操作的 `FATAL EXCEPTION`。
+
+工作台的独立验收报告状态为 `behavior-verified`，但它提交的自动断言只检查首页 `Goldfish 3-axis Accelerometer`；原首轮候选也通过该断言，比较结论为 `baseline-already-passed`。因此此自动断言**不能证明详情页排版得到改善**。排版证据来自本轮设备截图与以下人工复核，不把首页断言误写为详情页增益。
+
+经工作台 HTTP 下载后保存的本机可试包为 `artifacts/verified/Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk`，下载内容和文件 SHA-256 均与上述候选一致。在同一专用模拟器独立重新安装，并临时设为 1260×2800、480 dpi：进入 `ReadoutActivity`，崩溃缓冲区为空，截图 `build/f01-p1c-static/flash-published-detail-2.png` 可见分开的图例与采样率。两帧图表区域有 1,122 个像素变化，证明画面持续更新；模拟器的传感器数值可能恒定，不能据此推断 ARM64 真机的读数正确。设备回执 `build/f01-p1c-static/flash-published-device-receipt.json` 保留在本机忽略目录。
+
+## 尚未满足的范围
+
+- 这是基于已知模型草稿和补充提示的探索性闭环；冻结任务的同条件一次构建对照尚未完成，不能声称 Agent 相对基线的胜率提高。
+- 仅验证 API 36 x86_64 模拟器。Android 16 ARM64 真机、USB 预览下的同一 APK 操作及真实传感器读数仍待手机重新连接。
+- Sensor Readout 为第三方旧 APK；再分发许可未核实前只用于本机测试，不进入公开参赛包。
+- 当前桌面 EXE 与方案、视频、评审包尚未重新冻结为同一最终版本；本记录为后续交付提供原始证据。

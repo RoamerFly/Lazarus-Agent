@@ -58,6 +58,33 @@ class AgentDevice:
         self.device.check(self.owner)
         return runtime_evidence(self.serial, self.facts["package"])
 
+    def capture_screen(self):
+        """Capture the dedicated test device for a vision-capable model."""
+        if not self.facts or not self.serial:
+            raise ValueError("请先安装并测试当前 APK")
+        self.device.check(self.owner)
+        import cv2
+        import numpy as np
+
+        result = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                      "exec-out", "screencap", "-p"], 10)
+        if result.returncode or not result.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("测试设备截图失败")
+        frame = cv2.imdecode(np.frombuffer(result.stdout, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None or frame.ndim != 3:
+            raise ValueError("测试设备截图无法解码")
+        height, width = frame.shape[:2]
+        if not 0 < width <= 8192 or not 0 < height <= 8192:
+            raise ValueError("测试设备截图尺寸无效")
+        scale = min(1, 1280 / max(width, height))
+        if scale < 1:
+            frame = cv2.resize(frame, (round(width * scale), round(height * scale)),
+                               interpolation=cv2.INTER_AREA)
+        ok, encoded = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 72])
+        if not ok or len(encoded) > 2_000_000:
+            raise ValueError("测试设备截图压缩失败或超过大小限制")
+        return {"jpeg": encoded.tobytes(), "width": width, "height": height}
+
     def window_context(self):
         self.device.check(self.owner)
         windows = bench_device.shell(self.serial, "dumpsys", "window", "displays", timeout=12)

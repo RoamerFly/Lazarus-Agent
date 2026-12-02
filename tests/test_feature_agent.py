@@ -279,9 +279,17 @@ class WorkspaceTests(unittest.TestCase):
 
         session.trace.append({"tool": "device_action", "arguments": {"action": "tap_text", "text": "sensor"},
                               "ok": True, "result": {"ui": {"nodes": [{"text": "Samplerate"}]}}})
+        session.trace.append({"tool": "read_runtime_evidence", "arguments": {}, "ok": True,
+                              "result": {"log": "I/app: detail visible"}})
+        screen = self.root / "screen.jpg"
+        screen.write_bytes(b"\xff\xd8\xffscreen")
+        session.screen_captures.append(screen)
         def model(url, payload, key, **kwargs):
             self.assertEqual(len(payload["tools"]), 1)
-            self.assertIn("Samplerate", payload["messages"][1]["content"])
+            content = payload["messages"][1]["content"]
+            self.assertIn("Samplerate", content[0]["text"])
+            self.assertIn('"runtime_checked": true', content[0]["text"])
+            self.assertEqual(content[1]["type"], "image_url")
             return {"role": "assistant", "tool_calls": [{"id": "done", "function": {
                 "name": "finish", "arguments": json.dumps({"outcome": "candidate",
                                                        "summary": "安装并进入详情页，看到采样率"})}}]}
@@ -290,6 +298,47 @@ class WorkspaceTests(unittest.TestCase):
                   {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
         self.assertTrue(session.finished)
         self.assertTrue(session.trace[-1]["budget_closeout"])
+
+    def test_device_screenshot_reaches_vision_model_without_entering_tool_trace(self):
+        class Tester:
+            def capture_screen(self):
+                return {"jpeg": b"\xff\xd8\xffscreen", "width": 720, "height": 1280}
+
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, Tester())
+        session.vision_enabled = True
+        session.build_count = 1
+        artifact = self.root / "built.apk"
+        artifact.write_bytes(b"signed")
+        session.artifact = artifact
+        session.build_report = {"sha256": digest(b"signed")}
+        session.built_revision = session.workspace.revision
+        session.device_report = {"installed_sha256": digest(b"signed"),
+                                 "install": {"exit": 0}, "launch": {"exit": 0}}
+        seen = []
+
+        def model(url, payload, key, **kwargs):
+            seen.append(payload)
+            if len(seen) == 2:
+                content = payload["messages"][-1]["content"]
+                self.assertEqual(content[1]["type"], "image_url")
+                self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+                self.assertNotIn("image_data_url", session.trace[0]["result"])
+                name, args = "finish", {"outcome": "candidate", "summary": "已检查设备画面"}
+            else:
+                name, args = "capture_screen", {}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"}, {"role": "user", "content": "check"}],
+                  tool_definitions(True, vision_available=True),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertTrue(session.finished)
+        self.assertEqual(len(session.screen_captures), 1)
+        self.assertTrue(session.screen_captures[0].is_file())
+        self.assertNotIn("base64", json.dumps(session.trace))
+        self.assertNotIn("capture_screen", {row["function"]["name"] for row in tool_definitions(True)})
 
     def test_compaction_keeps_complete_recent_tool_cycles(self):
         messages = [{"role": "system", "content": "rules"},
