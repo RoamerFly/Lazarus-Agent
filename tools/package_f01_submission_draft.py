@@ -66,8 +66,8 @@ def build(output_dir):
         raise ValueError("方案 PDF 与当前桌面候选不一致")
 
     evidence = {
-        "模拟器设备回执.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json",
-        "独立截图验收.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-visual.json",
+        "模拟器设备回执.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-device-receipt.json",
+        "独立截图验收.json": ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-visual.json",
         "同源对照-v1-一次构建.json": ROOT / "build/f01-matched-feedback/one-build/receipt.json",
         "同源对照-v1-Agent.json": ROOT / "build/f01-matched-feedback/agent/receipt.json",
         "同源对照-v2-一次构建.json": ROOT / "build/f01-matched-feedback-v2/one-build/receipt.json",

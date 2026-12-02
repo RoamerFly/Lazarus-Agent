@@ -45,8 +45,8 @@ def build(output):
     env_manifest = ROOT / "dist/env/manifest.json"
     candidate = ROOT / "artifacts/verified/Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk"
     cohort = ROOT / "docs/validation/f01-p1b/results.json"
-    visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-visual.json"
-    device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-repeat-device-receipt.json"
+    visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-visual.json"
+    device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-device-receipt.json"
     portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r3.json"
     exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r3.json"
     desktop_smoke = ROOT / "build/f01-r3-desktop-smoke-verified.json"
@@ -70,11 +70,12 @@ def build(output):
     selftest = json.loads(exe_selftest.read_text(encoding="utf-8"))
     smoke = json.loads(desktop_smoke.read_text(encoding="utf-8"))
     if (not visual["passed"] or visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] != 52
-            or visual["curve"]["changed_blue_pixels"] != 719
+            or visual["curve"]["changed_blue_pixels"] != 720
             or device["api"]["stdout"].strip() != "36"
             or device["abi"]["stdout"].strip() != "x86_64"
             or device["install"]["exit"] != 0 or device["launch"]["exit"] != 0
-            or device["crash"]["stdout"].strip()):
+            or device["crash"]["stdout"].strip()
+            or "ReadoutActivity" not in device["focus"]["stdout"]):
         raise ValueError("Fresh simulator evidence no longer matches the proposal")
     if (portable["exe_sha256"] != exe_hash or portable["files_verified"] != 1261
             or portable["self_test_exit"] != 0
@@ -168,7 +169,7 @@ def build(output):
     section("同源反馈对照（12 月 2 日）", "另将首轮候选、同一截图和要求用于冻结的对照。v1/v2 四次运行均在首次修改前超出 60,000 token 限额；v3 的 Agent 用量 42,341，v4 为 32,418，仍无修改或构建，按预注册规则未运行两批对照组。四批没有新候选或设备验收，不能证明 Agent 优于一次构建。v4 后的通用历史压缩改动仅通过离线回归。")
     table(["独立设备复测", "观察结果"], [
         ["API 36 x86_64，重新冷启动模拟器", "安装与启动通过，进入加速度详情页，崩溃缓冲区为空"],
-        ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 719 像素"],
+        ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 720 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
     section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。236 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。受控启动还确认本地工作台响应、原生窗口建立和退出清理；尚未验收窗口画面与实际点击。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
