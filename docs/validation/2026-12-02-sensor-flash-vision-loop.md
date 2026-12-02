@@ -28,3 +28,9 @@
 - 仅验证 API 36 x86_64 模拟器。Android 16 ARM64 真机、USB 预览下的同一 APK 操作及真实传感器读数仍待手机重新连接。
 - Sensor Readout 为第三方旧 APK；再分发许可未核实前只用于本机测试，不进入公开参赛包。
 - 当前桌面 EXE 与方案、视频、评审包尚未重新冻结为同一最终版本；本记录为后续交付提供原始证据。
+
+## 同模型一次构建对照的限额结果
+
+按 2026-11-29 冻结计划，另对原始 APK 输入第一轮任务、第二轮反馈原话及首轮问题截图，运行 DeepSeek `deepseek-flash` 的一次构建对照：首次调用构建后立即停止，不向模型返回构建或设备反馈；总 token 上限为 70,000。该对照在首次构建前就达到上限：7 次模型请求，prompt 73,578、completion 832、total 74,410 tokens（完整响应结束后检查上限），2 次 `list_files`、2 次 `search_text`、9 次 `read_text`，0 次修改、0 次构建、无候选。原始回执 `build/f01-p1c-static/sensor-one-build-control/receipt.json`，工具轨迹 `agent-trace.json` SHA-256 `f05e8e6468b37314a76c03c361b3b5d1ecdb16dadf0050825bc3e0d8c043bd05`，只保存在本机忽略目录；试验脚本 `build/f01-p1c-static/sensor_one_build_control.py` 亦在本机。反馈图像 SHA-256 `5f44fbd1c4f3e653be5c05d23b29d6e47988c9a69747f4878e22099d6345f839`。
+
+这项对照输入在最初就包含截图，优于 Agent 首轮的信息；但成功的探索性 Agent 路径使用已由前序真实模型修改的草稿、额外续修提示和多轮历史，而对照从原包起步且没有构建反馈。**两者条件不同，不能以 1 比 0 宣称胜率或因果增益。**这一结果只说明此次限额的一次构建对照未产出 APK，并保留在完整评测分母中。
