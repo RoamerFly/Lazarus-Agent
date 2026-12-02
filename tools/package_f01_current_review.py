@@ -22,6 +22,10 @@ WINDOWS_ZIP = ROOT / "交付/2026-12-03-当前版候选/Lazarus-Agent-windows-x6
 AGENT_ACCEPTANCE = ROOT / "build/f01-p03-v0631-matched/agent/acceptance.json"
 CONTROL_ACCEPTANCE = ROOT / "build/f01-p03-v0631-matched/one-build/acceptance.json"
 EXE_STUB_RECEIPT = ROOT / "build/f01-exe-agent-stub-v0631/receipt.json"
+FEEDBACK_STUB_RECEIPT = ROOT / "build/f01-exe-feedback-stub-v0631/receipt.json"
+FLASH_DRAFT_TRACE = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/storage/data/jobs/e2dcc46984394563975ac924b033197d/feature-candidates/7fc16a33333544cd918b6fab12607c6b/agent-trace.json"
+FLASH_RECOVERY_RECEIPT = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/recovery-receipt.json"
+FLASH_RECOVERED_APK = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/recovered-candidate.apk"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
@@ -30,6 +34,10 @@ EXPECTED = {
     AGENT_ACCEPTANCE: "4379505adf5a6b9235874c29b31d80878aca6624306ee5ff7cf34822cbefe696",
     CONTROL_ACCEPTANCE: "ae44d0a88d61e6f09e83cc6435142e610ff85d37b574c349378b22e9a9f420aa",
     EXE_STUB_RECEIPT: "390299db720022e906036dfcdd7f16122df284a4e4bf5e64091767dcf688bb4f",
+    FEEDBACK_STUB_RECEIPT: "cb6a1c877f0463fa874fc1f14874d40865eb83f325eb64fb30b52fd339193c8c",
+    FLASH_DRAFT_TRACE: "34dfc144ea258fcefaafdaa5402e0f93e5db83ff6e6a08191f08aa05df5e76ce",
+    FLASH_RECOVERY_RECEIPT: "4ac0073c9578a5bad216c920612d8cf6477c98e778febf8ff7ffab9a7279a4ce",
+    FLASH_RECOVERED_APK: "7b04eac9483f1c0ec9afcc74467cacd7bfeceaf64fbba68ec740bfd53b14a234",
 }
 SKIP_PREFIXES = (".github/", "old_apk/", "dist/", "build/", "artifacts/", "交付/")
 SKIP_FILES = frozenset({"AGENTS.md", ".gitignore"})
@@ -87,6 +95,24 @@ def build(output: Path) -> dict:
     if (report["exe_sha256"] != EXPECTED[EXE] or report["real_model_calls"] != 0 or
             report["acceptance"]["status"] != "behavior-verified"):
         raise ValueError("EXE stub receipt no longer describes the frozen build")
+    feedback = json.loads(FEEDBACK_STUB_RECEIPT.read_text(encoding="utf-8"))
+    if (feedback["exe_sha256"] != EXPECTED[EXE] or feedback["real_model_calls"] != 0 or
+            feedback["first"]["acceptance_status"] != "incomplete" or
+            feedback["second"]["acceptance_status"] != "behavior-verified" or
+            feedback["second"]["source_sha256"] != feedback["first"]["candidate_sha256"] or
+            feedback["first"]["screenshot_sha256"] != feedback["second"]["feedback_image_sha256"]):
+        raise ValueError("EXE feedback stub receipt does not prove the two-round chain")
+    recovery = json.loads(FLASH_RECOVERY_RECEIPT.read_text(encoding="utf-8"))
+    trace = json.loads(FLASH_DRAFT_TRACE.read_text(encoding="utf-8"))
+    tools = [row.get("tool") for row in trace["tools"] if row.get("ok") is True]
+    if (recovery["exe_sha256"] != EXPECTED[EXE] or recovery["new_model_calls"] != 0 or
+            recovery["draft_trace_sha256"] != EXPECTED[FLASH_DRAFT_TRACE] or
+            recovery["candidate_sha256"] != EXPECTED[FLASH_RECOVERED_APK] or
+            recovery["acceptance_status"] != "behavior-verified" or
+            recovery["candidate_acceptance"]["function"] != "passed" or
+            not {"replace_text", "build_apk", "test_apk", "device_action"}.issubset(tools) or
+            not any(row.get("model") == "deepseek-flash" for row in trace["model_versions"])):
+        raise ValueError("Flash draft and scripted recovery do not match the frozen evidence")
     agent = json.loads(AGENT_ACCEPTANCE.read_text(encoding="utf-8"))
     control = json.loads(CONTROL_ACCEPTANCE.read_text(encoding="utf-8"))
     if agent["status"] != control["status"] != "behavior-verified":
@@ -96,11 +122,13 @@ def build(output: Path) -> dict:
             f"源码提交：{commit}\n"
             f"同版 EXE SHA-256：{EXPECTED[EXE]}\n"
             f"Windows 公开 ZIP SHA-256：{EXPECTED[WINDOWS_ZIP]}\n\n"
-            "本包提供四页方案、同版工作台页面录像、当前源码和可复核的自有样本验收回执。"
+            "本包提供四页方案、同版工作台页面录像、当前源码、自有样本 APK 和可复核的验收回执。"
             "Windows 程序另从 GitHub v0.6.31 预发布页下载；本包不含 EXE、第三方 APK、"
             "Android SDK、密钥或私人设备截图。\n\n"
             "P03 是当前源码的真实 DeepSeek Flash 对照：Agent 与同模型一次构建均通过四步行为，"
             "不能据此称 Agent 更优。EXE 协议桩只验证打包工具链，不能作为模型自主决策成绩。"
+            "Flash 草稿由真实模型修改、回编和设备点击；最后的 APK 是固定收尾恢复产物，"
+            "不能宣称完整自主续修通过。"
             "Sensor Readout 的第三方 APK 只在本机测试；模拟器证据见源码内的验证文档。"
             "Android 16 ARM64 真机和非开发者试用仍待补。\n\n"
             "本附件不是官网必填的申报书压缩包。官方 F01 DOCX 模板尚未取得，"
@@ -113,6 +141,10 @@ def build(output: Path) -> dict:
         "证据/P03-Agent-独立验收.json": AGENT_ACCEPTANCE.read_bytes(),
         "证据/P03-一次构建-独立验收.json": CONTROL_ACCEPTANCE.read_bytes(),
         "证据/EXE-本地模型协议桩-回执.json": EXE_STUB_RECEIPT.read_bytes(),
+        "证据/EXE-两轮反馈协议桩-回执.json": FEEDBACK_STUB_RECEIPT.read_bytes(),
+        "证据/Flash-反馈草稿工具轨迹.json": FLASH_DRAFT_TRACE.read_bytes(),
+        "证据/Flash-草稿恢复独立验收.json": FLASH_RECOVERY_RECEIPT.read_bytes(),
+        "示例/自有茶水计时器-Android16-x86_64.apk": FLASH_RECOVERED_APK.read_bytes(),
     }
     checksums = {name: digest(data) for name, data in files.items()}
     manifest = {"schema": 1, "role": "f01-technical-review-supplement-not-official-submission",

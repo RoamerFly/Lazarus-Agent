@@ -38,6 +38,25 @@ FIRST_TOOLS = ["read_text", "replace_text", "build_apk", "test_apk",
 SECOND_TOOLS = ["read_text", "replace_text", "build_apk", "test_apk", "finish"]
 
 
+def feedback_image_sha(messages: list[dict], previous: str | None) -> str:
+    """Require the original image once; tolerate later context compaction."""
+    images = [part.get("image_url", {}).get("url")
+              for row in messages if row.get("role") == "user"
+              for part in (row.get("content") if isinstance(row.get("content"), list) else [])
+              if isinstance(part, dict) and part.get("type") == "image_url"]
+    if not images:
+        if previous:
+            return previous
+        raise ValueError("Live feedback did not receive user screenshot")
+    image = images[-1]
+    if not isinstance(image, str) or not image.startswith("data:image/jpeg;base64,"):
+        raise ValueError("Live feedback screenshot format changed")
+    digest = hashlib.sha256(base64.b64decode(image.split(",", 1)[1], validate=True)).hexdigest()
+    if previous and digest != previous:
+        raise ValueError("Live feedback screenshot changed within the same run")
+    return digest
+
+
 class FeedbackStub(BaseHTTPRequestHandler):
     phase = 0
     sequences: list[list[dict]] = [[], []]
@@ -60,13 +79,8 @@ class FeedbackStub(BaseHTTPRequestHandler):
             offered = {row["function"]["name"] for row in payload["tools"]}
             phase = type(self).phase
             if phase == 1 and type(self).live_key:
-                parts = payload["messages"][1]["content"]
-                image = next((part["image_url"]["url"] for part in parts
-                              if part.get("type") == "image_url"), None) if isinstance(parts, list) else None
-                if not image or not image.startswith("data:image/jpeg;base64,"):
-                    raise ValueError("Live feedback did not receive user screenshot")
-                type(self).image_sha256 = hashlib.sha256(
-                    base64.b64decode(image.split(",", 1)[1], validate=True)).hexdigest()
+                type(self).image_sha256 = feedback_image_sha(
+                    payload["messages"], type(self).image_sha256)
                 if type(self).live_calls >= 12 or type(self).live_tokens >= type(self).live_cap:
                     raise RuntimeError("Live model call or token cap reached")
                 live_payload = {**payload, "model": "deepseek-flash",
@@ -100,13 +114,7 @@ class FeedbackStub(BaseHTTPRequestHandler):
             else:
                 evidence = None
                 if phase == 1:
-                    parts = payload["messages"][1]["content"]
-                    image = next((part["image_url"]["url"] for part in parts
-                                  if part.get("type") == "image_url"), None) if isinstance(parts, list) else None
-                    if not image or not image.startswith("data:image/jpeg;base64,"):
-                        raise ValueError("Second round did not receive user screenshot")
-                    type(self).image_sha256 = hashlib.sha256(
-                        base64.b64decode(image.split(",", 1)[1], validate=True)).hexdigest()
+                    type(self).image_sha256 = feedback_image_sha(payload["messages"], None)
             if index == 0:
                 name, args = "read_text", {"path": "res/values/strings.xml"}
             elif index == 1:
@@ -326,6 +334,7 @@ def main():
         receipt["stub_error"] = FeedbackStub.error
         receipt["real_model_calls"] = FeedbackStub.live_calls
         receipt["real_model_reported_tokens"] = FeedbackStub.live_tokens
+        receipt["feedback_image_sha256"] = FeedbackStub.image_sha256
         FeedbackStub.live_key = None
         (out / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
