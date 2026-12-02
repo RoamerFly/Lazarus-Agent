@@ -8,7 +8,7 @@
 
 用 `tools/run_r9_sensor_functional.py` 在**第二个全新模拟器会话**独立安装该导出包：安装与冷启动退出码均为 0；点击首页加速度条目后前台为 `ReadoutActivity`、PID `1843`，按该进程限定的日志没有 `FATAL EXCEPTION` 或 `Fatal signal`。人工查看详情截图，图表、X/Y/Z 图例和采样率可见。此包只做离线安装兼容修复，**没有“记住上次传感器”功能，也不是本轮模型功能修改成果**。
 
-本机原始回执在忽略目录 `build/f01-v0634-sensor-offline-emulator/receipt.json`（SHA-256 `d277d11b0edf5526f4b090ee3e944da3e936af89b275b27ab968a7ef70fd10fa`）和 `build/f01-v0634-sensor-independent-functional/receipt.json`（SHA-256 `223c235f8da5ba10cddc6774f1662f950af12fcfb79c1364e9b1da9715829706`）；独立详情截图 SHA-256 `f254ab7cf46f77f369d86d2ba0e2b304346a390121fd3683bcd48fdbaa1a9106`。
+可供后续手机试装的同一哈希 APK 已复制到本机忽略目录 `交付/2026-12-03-Sensor-Readout-当前版复测/Sensor-Readout-2.4-Android16-v0.6.34-离线修复.apk`，复制前后 SHA-256 一致；尚未在真机验收。本机原始回执在 `build/f01-v0634-sensor-offline-emulator/receipt.json`（SHA-256 `d277d11b0edf5526f4b090ee3e944da3e936af89b275b27ab968a7ef70fd10fa`）和 `build/f01-v0634-sensor-independent-functional/receipt.json`（SHA-256 `223c235f8da5ba10cddc6774f1662f950af12fcfb79c1364e9b1da9715829706`）；独立详情截图 SHA-256 `f254ab7cf46f77f369d86d2ba0e2b304346a390121fd3683bcd48fdbaa1a9106`。
 
 ## 历史 Flash 截图反馈修复包复测
 
