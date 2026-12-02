@@ -338,25 +338,36 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
 
         output = folder / "feature-candidates" / run_id / "candidate.apk"
         history = [{"role": m["role"], "text": m.get("text", "")[:1800]}
-                   for m in state.get("messages", [])[:-2] if not m.get("agent_progress")][-12:]
+                   for m in state.get("messages", [])[:-2]
+                   if not m.get("agent_progress") or len(m.get("text", "")) >= 100][-12:]
         def make_tester(api):
             return AgentDevice(device, folder.name, api, TOOLS, progress)
 
         primary = max(targets)
         tester = make_tester(primary) if ready(primary) else None
+        draft_id = body.get("resume_draft_id") or (state.get("last_feature_draft") if body.get("reuse_feedback") else None)
+        draft_trace = (folder / "feature-candidates" / draft_id / "agent-trace.json"
+                       if isinstance(draft_id, str) and re.fullmatch(r"[a-f0-9]{32}", draft_id) else None)
+        if draft_trace is not None and not draft_trace.is_file():
+            draft_trace = None
         try:
             result = run_feature(source, output, TOOLS, primary, expected_hash,
                                  body["text"], config, progress, history=history, tester=tester,
                                  acceptance_steps=steps, feedback_image=body.get("attachment"),
-                                 runtime_context=body.get("runtime_context"))
+                                 runtime_context=body.get("runtime_context"), resume_trace=draft_trace)
         except ModelToolError as exc:
             add_message(state, "assistant", "本轮模型未能完成修改。" + str(exc))
+            if ((output.parent / "agent-trace.json").is_file() and
+                    (output.parent / "changes.diff").is_file() and
+                    (output.parent / "changes.diff").stat().st_size > 0):
+                state["last_feature_draft"] = run_id
             result = None
         if result is None:
             archive_version(folder, state)
             legacy_body = {**body, "task": None} if "steps" in (body.get("task") or {}) else body
             record_feedback(folder, state, legacy_body, existing_message=user_message)
         elif result["outcome"] == "candidate":
+            state.pop("last_feature_draft", None)
             from diagnose import manifest_changes
 
             acceptance = verify(source, expected_hash, output, result["sha256"], targets, steps,

@@ -106,9 +106,18 @@ class Workspace:
                 _, text = self._text(name)
             except (ValueError, UnicodeError):
                 continue
+            method = None
             for number, line in enumerate(text.splitlines(), 1):
+                if name.endswith(".smali"):
+                    if line.startswith(".method "):
+                        method = line.split()[-1]
+                    elif line.startswith(".end method"):
+                        method = None
                 if query.casefold() in line.casefold():
-                    hits.append({"path": name, "line": number, "text": line[:350]})
+                    hit = {"path": name, "line": number, "text": line[:350]}
+                    if method is not None:
+                        hit["method"] = method
+                    hits.append(hit)
                     if len(hits) >= offset+31:
                         return {"hits": hits[offset:offset+30], "next_offset": offset+30, "scan_limited": False}
         return {"hits": hits[offset:offset+30], "next_offset": None, "scan_limited": scanned>12000}

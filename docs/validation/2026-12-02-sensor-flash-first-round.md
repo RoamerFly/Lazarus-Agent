@@ -18,7 +18,7 @@
 
 候选文件保存在本机 `artifacts/verified/Sensor-Readout-2.4-Flash首轮-Android16模拟器.apk`。原始工作台状态、工具轨迹、修改差异和截图保存在被忽略的 `build/f01-p1c-static/`，不随 GitHub 推送。
 
-当日重新构建的 `dist/Lazarus-Agent.exe` SHA-256 为 `e5e7bdd44db6f10aee583bfb2ea1e50fb8753660174e7daeeefcb4aa71d89ec2`。无窗口便携自检退出码 0，1261 个环境文件通过清单哈希校验，内置 Java、ADB 和 Apktool 均返回 0；验证记录位于本机 `build/f01-p1c-static/portable-after-flash.json`。该自检验证启动与随包工具，不等于整包在另一台空环境电脑完成实测。
+首轮记录时构建的 `dist/Lazarus-Agent.exe` SHA-256 为 `e5e7bdd44db6f10aee583bfb2ea1e50fb8753660174e7daeeefcb4aa71d89ec2`，此后已再次重建，当前哈希见[截图反馈记录](2026-12-02-sensor-flash-screenshot-feedback.md)。首轮构建的无窗口便携自检退出码 0，1261 个环境文件通过清单哈希校验，内置 Java、ADB 和 Apktool 均返回 0；验证记录位于本机 `build/f01-p1c-static/portable-after-flash.json`。该自检验证启动与随包工具，不等于整包在另一台空环境电脑完成实测。
 
 ## 边界与下一步
 

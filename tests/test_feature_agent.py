@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, run
+from feature_agent import Session, _compact_history, _resume_draft, run
+from model_tools import ModelToolError
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -50,6 +51,64 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.ws.search_text("Helper")["hits"][0]["path"], "smali/example/Helper.smali")
         self.ws.restore_file("res/values/added.xml")
         self.assertFalse((self.root / "res/values/added.xml").exists())
+
+    def test_search_identifies_enclosing_smali_method(self):
+        self.ws.create_text_file("smali/example/Screen.smali", ".class public Lexample/Screen;\n"
+                                 ".method public onCreate()V\n"
+                                 "    const-string v0, \"samplerate\"\n"
+                                 "    return-void\n.end method\n")
+        hits = self.ws.search_text("samplerate")["hits"]
+        self.assertEqual(hits[0]["method"], "onCreate()V")
+        self.assertEqual(hits[0]["line"], 3)
+
+    def test_compaction_keeps_complete_recent_tool_cycles(self):
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": [{"type": "text", "text": "fix layout"},
+                                                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,a"}}]}]
+        for number in range(12):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": "read_text", "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": "result"}])
+        _compact_history(messages, [{"tool": "read_text", "arguments": {"path": "res/layout/a.xml"}, "ok": True}])
+        self.assertIsInstance(messages[1]["content"], str)
+        self.assertIn("此前工具证据摘要", messages[2]["content"])
+        self.assertEqual(len(messages), 15)
+        self.assertEqual(messages[3]["tool_calls"][0]["id"], "6")
+        self.assertEqual(messages[-1]["tool_call_id"], "11")
+
+    def test_failed_run_draft_replays_only_hash_matched_edits(self):
+        before, after = b"<manifest/>", b"<manifest />"
+        trace = self.root / "draft.json"
+        trace.write_text(json.dumps({
+            "source_sha256": "source",
+            "tools": [{"tool": "replace_text", "ok": True,
+                       "arguments": {"path": "AndroidManifest.xml", "sha256": digest(before),
+                                     "old": before.decode(), "new": after.decode()}}],
+            "changes": [{"path": "AndroidManifest.xml", "before_sha256": digest(before),
+                         "after_sha256": digest(after)}],
+        }), encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        with session.stack:
+            self.assertEqual(len(_resume_draft(session, trace, "source")), 1)
+            self.assertEqual((self.root / "AndroidManifest.xml").read_bytes(), after)
+            current = session.workspace.read_text("AndroidManifest.xml")
+            final = b"<manifest updated='yes' />"
+            session.workspace.replace_text("AndroidManifest.xml", current["sha256"], after.decode(), final.decode())
+            chained = self.root / "chained.json"
+            chained.write_text(json.dumps({"source_sha256": "source",
+                "tools": session.replayed_tools + [{"tool": "replace_text", "ok": True,
+                    "arguments": {"path": "AndroidManifest.xml", "sha256": digest(after),
+                                  "old": after.decode(), "new": final.decode()}}],
+                "changes": session.changes()}), encoding="utf-8")
+        (self.root / "AndroidManifest.xml").write_bytes(before)
+        next_session = Session(self.root, Path("source.apk"), self.root / "next.apk",
+                               Path("tools"), 36, {}, lambda _: None, None)
+        with next_session.stack:
+            self.assertEqual(len(_resume_draft(next_session, chained, "source")), 1)
+            self.assertEqual((self.root / "AndroidManifest.xml").read_bytes(), final)
+        with self.assertRaises(ModelToolError):
+            _resume_draft(session, trace, "another-source")
 
     def test_current_revision_must_be_built_before_publishing(self):
         session = Session(self.root, Path("source.apk"), self.root/"candidate.apk",

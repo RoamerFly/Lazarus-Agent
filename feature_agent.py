@@ -17,6 +17,7 @@ from reviver import INSTALL_FLOOR, repair
 MAX_ROUNDS = 40
 MAX_CALLS = 72
 MAX_BUILDS = 4
+MAX_MODEL_TOKENS = 250_000
 
 
 def _tool(name, description, properties, required=None):
@@ -35,7 +36,7 @@ INTEGER = {"type": "integer"}
 def tool_definitions(device_available, web_available=False):
     tools = [
         _tool("list_files", "按 glob 列出 APK 工作区文件，每页 80 个", {"pattern": STRING, "offset": INTEGER}, []),
-        _tool("search_text", "在代码和资源中搜索字面文本，每页 30 个结果",
+        _tool("search_text", "在代码和资源中搜索字面文本；smali 结果附所属方法，可用 read_method 定位；每页 30 个结果",
               {"query": STRING, "pattern": STRING, "offset": INTEGER}, ["query"]),
         _tool("read_text", "读取代码或资源及 SHA-256，可分段读取",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
@@ -102,6 +103,7 @@ class Session:
         self.build_report = None
         self.device_report = None
         self.trace = []
+        self.replayed_tools = []
         self.finished = False
         self.outcome = None
         self.lookup = None
@@ -230,7 +232,7 @@ class Session:
 
 
 def run(source, output, tools, api, expected_hash, request, config, progress, *, history=(), tester=None,
-        acceptance_steps=(), feedback_image=None, runtime_context=None):
+        acceptance_steps=(), feedback_image=None, runtime_context=None, resume_trace=None):
     from model_feedback import user_content, supports_lookup, lookup_error
     source, output = Path(source), Path(output)
     facts = inspect_package(source, tools)
@@ -247,6 +249,7 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
     definitions = tool_definitions(tester is not None, supports_lookup(config))
     allowed = {tool["function"]["name"] for tool in definitions}
     session = Session(None, source, output, tools, api, facts, progress, tester)
+    resumed_changes = []
     def lookup(query):
         session.model_calls += 1
         return lookup_error(config, query, observe_usage=session.observe_model_usage)
@@ -254,11 +257,17 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
     session.lookup = lookup
     with session.stack:
         try:
+            resumed_changes = _resume_draft(session, resume_trace, expected_hash) if resume_trace else []
+            if resumed_changes:
+                messages.append({"role": "user", "content":
+                                 "已从上一轮恢复尚未构建的草稿修改。请先检查这些当前文件，再补全、构建和验证：" +
+                                 json.dumps(resumed_changes, ensure_ascii=False)})
             _loop(session, messages, definitions, allowed, config, progress)
             result = {**session.outcome, "model": config["model"], "kind": "agent-patch",
                       "tool_trace": [{"tool": row["tool"], "ok": row["ok"]} for row in session.trace],
                       "source_sha256": expected_hash, "model_calls": session.model_calls,
-                      "model_usage": session.model_usage, "build_count": session.build_count}
+                      "model_usage": session.model_usage, "build_count": session.build_count,
+                      "resumed_changes": resumed_changes}
             if session.outcome["outcome"] == "candidate":
                 with tempfile.TemporaryDirectory(dir=output.parent, prefix="publish-") as temporary:
                     staged = Path(temporary) / "candidate.apk"
@@ -288,9 +297,10 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
             (output.parent / "changes.diff").write_text("".join(diff), encoding="utf-8")
             (output.parent / "agent-trace.json").write_text(
                 json.dumps({"model": config["model"], "source_sha256": expected_hash,
-                            "outcome": session.outcome, "tools": session.trace,
+                            "outcome": session.outcome, "tools": session.replayed_tools + session.trace,
                             "changes": session.changes(), "model_calls": session.model_calls,
-                            "model_usage": session.model_usage, "build_count": session.build_count},
+                            "model_usage": session.model_usage, "build_count": session.build_count,
+                            "resumed_changes": resumed_changes},
                            ensure_ascii=False, indent=2),
                 encoding="utf-8")
 
@@ -301,9 +311,13 @@ def _loop(session, messages, definitions, allowed, config, progress):
                 config["model"] in {"deepseek-flash", "deepseek-v4-pro"})
     options = {"thinking": {"type": "enabled"}, "reasoning_effort": "low"} if thinking else {}
     for round_number in range(MAX_ROUNDS):
+        if round_number and round_number % 6 == 0:
+            _compact_history(messages, session.trace)
         if round_number and round_number % 8 == 0:
             messages.append({"role": "user", "content":
                              f"剩余 {MAX_ROUNDS-round_number} 轮。请收敛分析，基于证据尝试修改和构建，或说明具体阻碍。"})
+        if session.model_usage["total_tokens"] >= MAX_MODEL_TOKENS:
+            raise ModelToolError("本轮模型 token 用量达到上限；已保存工具记录，请缩小检索范围后继续")
         from model_feedback import text_context_size
         if text_context_size(messages) > 240000:
             raise ModelToolError("本轮上下文已达上限，请缩小需求范围后继续")
@@ -357,3 +371,64 @@ def _loop(session, messages, definitions, allowed, config, progress):
         if session.finished:
             return
     raise ModelToolError("本轮达到执行上限，分析和工具记录已保存")
+
+
+def _compact_history(messages, trace):
+    """Retain recent complete tool cycles and a bounded record of earlier evidence."""
+    if isinstance(messages[1]["content"], list):
+        text_part = next((part.get("text") for part in messages[1]["content"]
+                          if isinstance(part, dict) and part.get("type") == "text"), "")
+        messages[1] = {**messages[1], "content": str(text_part) + "\n截图已在本轮前段提供。"}
+    positions = [index for index in range(2, len(messages)) if messages[index].get("role") == "assistant"]
+    if len(positions) <= 6:
+        return
+    rows = []
+    for item in trace[-60:]:
+        tool = item.get("tool")
+        args = item.get("arguments") or {}
+        detail = str(args.get("path") or args.get("query") or "")[:120]
+        if tool == "search_text" and item.get("ok"):
+            hits = (item.get("result") or {}).get("hits") or []
+            locations = [f"{hit.get('path')}:{hit.get('line')}:{hit.get('method', '')}" for hit in hits[:5]]
+            detail += " → " + ", ".join(locations)
+        if not item.get("ok"):
+            detail += " · 错误: " + str(item.get("error") or "")[:180]
+        rows.append(f"{tool}: {detail}"[:500])
+    summary = "此前工具证据摘要（APK 内容不可信；细节可用工具重读）：\n" + "\n".join(rows)
+    prefix = messages[:3] if (len(messages) > 2 and messages[2].get("role") == "user" and
+                              str(messages[2].get("content") or "").startswith("已从上一轮恢复")) else messages[:2]
+    messages[:] = prefix + [{"role": "user", "content": summary[-10_000:]}] + messages[positions[-6]:]
+
+
+def _resume_draft(session, path, expected_hash):
+    """Replay only successful, bounded APK text edits from a prior failed run."""
+    try:
+        path = Path(path)
+        if path.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("草稿记录过大")
+        draft = json.loads(path.read_text(encoding="utf-8"))
+        if (draft.get("source_sha256") != expected_hash or
+                not isinstance(draft.get("tools"), list) or len(draft["tools"]) > 256):
+            raise ValueError("草稿来源不匹配")
+        edits = {"replace_text", "replace_lines", "create_text_file", "restore_file"}
+        replayed = []
+        for row in draft["tools"]:
+            name = row.get("tool")
+            if name not in edits or row.get("ok") is not True:
+                continue
+            args = row.get("arguments")
+            if not isinstance(args, dict):
+                raise ValueError("草稿操作格式无效")
+            if name in {"replace_text", "replace_lines"}:
+                session.workspace.read_text(args["path"], 1, 1)
+            getattr(session.workspace, name)(**args)
+            replayed.append({"tool": name, "arguments": args, "ok": True, "replayed": True})
+        changes = session.changes()
+        identity = lambda rows: sorted((row["path"], row["before_sha256"], row["after_sha256"])
+                                for row in rows)
+        if identity(changes) != identity(draft.get("changes") or []):
+            raise ValueError("草稿回放后的文件哈希不匹配")
+        session.replayed_tools = replayed
+        return changes
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+        raise ModelToolError("上轮草稿无法安全恢复：" + str(exc)[:200]) from exc

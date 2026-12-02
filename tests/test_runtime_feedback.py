@@ -14,6 +14,35 @@ CONFIG = {"url": "https://api.deepseek.com", "model": "deepseek-flash", "key": "
 
 
 class RuntimeFeedbackTests(unittest.TestCase):
+    def test_workbench_passes_failed_draft_to_feedback_continuation(self):
+        from fastapi.testclient import TestClient
+        import workbench
+        captured = []
+        def agent(source, output, tools, api, expected_hash, request, config, progress, **kwargs):
+            captured.append(kwargs["resume_trace"])
+            return {"outcome": "analysis", "summary": "保留诊断"}
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), patch.object(workbench, "ready", return_value=False):
+            job, draft = "d" * 32, "e" * 32
+            folder = Path(temporary) / job
+            folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
+            trace = folder / "feature-candidates" / draft / "agent-trace.json"
+            trace.parent.mkdir(parents=True); trace.write_text("{}", encoding="utf-8")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                   "package": {"package": "sample.app", "sha256": "hash"},
+                                   "last_feature_draft": draft})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            response = client.post(f"/api/jobs/{job}/message", json={"kind": "issue", "text": "继续修复图表",
+                                   "use_configured_model": True, "reuse_feedback": True},
+                                   headers={"x-reviver-token": workbench.TOKEN})
+            self.assertEqual(response.status_code, 200)
+            for _ in range(100):
+                if client.get(f"/api/jobs/{job}").json()["status"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(captured, [trace])
+
     def test_image_is_sent_as_image_and_does_not_exhaust_text_budget(self):
         content = user_content("runtime fault", IMAGE, CONFIG)
         self.assertEqual(content[1]["type"], "image_url")
