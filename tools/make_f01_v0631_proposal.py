@@ -42,6 +42,15 @@ P01_CANDIDATE = P01_DIR / "candidate.apk"
 WORKBENCH_SHOT = ROOT / "build/f01-r10-sensor-ui-video/03-repaired.png"
 DETAIL_SHOT = ROOT / "build/f01-r10-sensor-emulator-after-restart/02-accelerometer.png"
 FEEDBACK_SHOT = ROOT / "build/f01-r10-flash-feedback-emulator-after-restart/02-accelerometer.png"
+P03_AGENT_SUMMARY = ROOT / "build/f01-p03-v0631-matched/agent/summary.json"
+P03_AGENT_ACCEPTANCE = ROOT / "build/f01-p03-v0631-matched/agent/acceptance.json"
+P03_AGENT_TRACE = ROOT / "build/f01-p03-v0631-matched/agent/agent-trace.json"
+P03_AGENT_APK = ROOT / "fixtures/verified/tea-timer-v0631-agent-p03.apk"
+P03_CONTROL_SUMMARY = ROOT / "build/f01-p03-v0631-matched/one-build/summary.json"
+P03_CONTROL_ACCEPTANCE = ROOT / "build/f01-p03-v0631-matched/one-build/acceptance.json"
+P03_CONTROL_APK = ROOT / "fixtures/verified/tea-timer-v0631-one-build-p03.apk"
+SENSOR_REPEAT = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-03-v0631-repeat-device-receipt.json"
+SENSOR_VISUAL = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-03-v0631-repeat-visual.json"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
@@ -67,7 +76,10 @@ def digest(path):
 def checked_inputs():
     paths = [*EXPECTED, UI, DEVICE, REPEAT, FLASH_REPEAT, PORTABLE, PUBLIC,
              VIDEO, COHORT, P01_RESULT, P01_ACCEPTANCE, P01_TRACE, P01_CANDIDATE,
-             WORKBENCH_SHOT, DETAIL_SHOT, FEEDBACK_SHOT]
+             WORKBENCH_SHOT, DETAIL_SHOT, FEEDBACK_SHOT,
+             P03_AGENT_SUMMARY, P03_AGENT_ACCEPTANCE, P03_AGENT_TRACE, P03_AGENT_APK,
+             P03_CONTROL_SUMMARY, P03_CONTROL_ACCEPTANCE, P03_CONTROL_APK,
+             SENSOR_REPEAT, SENSOR_VISUAL]
     for path in paths:
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -126,8 +138,41 @@ def checked_inputs():
             and any("Field Route keeps stopping" in str(row.get("result", ""))
                     for row in p01_trace["tools"])):
         raise ValueError("Historic P01 feedback chain changed")
+    agent = json.loads(P03_AGENT_SUMMARY.read_text(encoding="utf-8"))
+    control = json.loads(P03_CONTROL_SUMMARY.read_text(encoding="utf-8"))
+    agent_acceptance = json.loads(P03_AGENT_ACCEPTANCE.read_text(encoding="utf-8"))
+    control_acceptance = json.loads(P03_CONTROL_ACCEPTANCE.read_text(encoding="utf-8"))
+    agent_trace = json.loads(P03_AGENT_TRACE.read_text(encoding="utf-8"))
+    expected_p03 = {"agent": (agent, agent_acceptance, P03_AGENT_APK, 10, 43291),
+                    "one-build": (control, control_acceptance, P03_CONTROL_APK, 7, 29789)}
+    for mode, (summary, acceptance, apk, calls, tokens) in expected_p03.items():
+        if not (summary["mode"] == mode and summary["exe_sha256"] == exe_hash
+                and summary["source_sha256"] == "1476a30063a68f27a2e3c10d3d99383aeee0afbf5177e09fbc44f36cc6f237da"
+                and summary["candidate_sha256"] == digest(apk) == acceptance["candidate_sha256"]
+                and summary["model_calls_with_usage"] == calls
+                and summary["reported_total_tokens"] == tokens
+                and summary["build_attempts"] == 1 and summary["behavior_verified"] is True
+                and acceptance["rows"][0]["status"] == "behavior-verified"):
+            raise ValueError("Current P03 matched model evidence changed")
+    if not (agent_trace["source_sha256"] == agent["source_sha256"]
+            and agent_trace["model_calls"] == 10
+            and any(row["tool"] == "device_action" and row["ok"] for row in agent_trace["tools"])):
+        raise ValueError("Current P03 Agent trace changed")
+    sensor_repeat = json.loads(SENSOR_REPEAT.read_text(encoding="utf-8"))
+    sensor_visual = json.loads(SENSOR_VISUAL.read_text(encoding="utf-8"))
+    if not (sensor_repeat["api"]["stdout"].strip() == "36"
+            and "x86_64" in sensor_repeat["abi"]["stdout"]
+            and sensor_repeat["install"]["exit"] == sensor_repeat["launch"]["exit"] == 0
+            and sensor_repeat["tap"]["exit"] == 0
+            and "ReadoutActivity" in sensor_repeat["focus"]["stdout"]
+            and not sensor_repeat["crash"]["stdout"]
+            and sensor_visual["passed"] is True
+            and sensor_visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] == 52
+            and sensor_visual["curve"]["changed_blue_pixels"] == 719):
+        raise ValueError("Sensor Flash emulator repeat changed")
     return {"ui": ui, "device": device, "repeat": repeat, "flash": flash,
-            "portable": portable, "public": public, "video": video, "cohort": cohort}
+            "portable": portable, "public": public, "video": video, "cohort": cohort,
+            "p03_agent": agent, "p03_control": control}
 
 
 def build(output):
@@ -202,7 +247,7 @@ def build(output):
     section("适用边界", "签名变化可能影响原应用数据与升级；缺失目标 ABI 的原生库、停服后台、受保护逻辑及未知业务数据无法保证自动修复。用户需拥有修改权限，并在生产设备上审核备份、功能差异和回滚方案。模拟器的传感器画面不等于真机读数正确。")
     table(["可复核的能力", "现有证据", "尚待验证"], [
         ["离线兼容与桌面交付", "v0.6.31 EXE 的工作台流程及 API 36 模拟器安装、详情页。", "新 Windows 主机首次下载后的完整修复。"],
-        ["模型反馈续修", "历史 Flash 轨迹中存在构建失败反馈后的二次修改与行为通过。", "当前 v0.6.31 的同条件模型优势及 ARM64 真机续修。"],
+        ["模型工具与反馈续修", "当前 Python 实现的 P03 真实 Flash 功能修改通过；历史 Flash 轨迹存在反馈后二次修改与行为通过。", "当前 EXE 原生窗口的模型对话、同条件多轮优势及 ARM64 真机续修。"],
     ], [CONTENT * .26, CONTENT * .39, CONTENT * .35])
     story.append(PageBreak())
 
@@ -212,7 +257,7 @@ def build(output):
         ["原包与目标", "Sensor Readout 2.4；目标 Android 16 / API 36。原包默认安装返回 INSTALL_FAILED_DEPRECATED_SDK_VERSION。"],
         ["工作台操作", "从 EXE 提供的页面导入、运行原包、离线修复并验证、下载候选；页面错误列表为空，本轮未调用模型。"],
         ["独立安装", "界面下载 APK 与冷启动模拟器复测同哈希；安装和启动退出码均为 0，详情页在前台，进程存活，限定日志未见崩溃。"],
-        ["时间与录像", "实际页面操作原片 61.64 秒；另有只删等待片段的同版精剪视频，已单独打成可选材料 ZIP，尚未上传。"],
+        ["时间与录像", "实际页面操作原片 61.64 秒；另有只删等待片段的同版精剪视频，已单独打成可选材料 ZIP 并附在 GitHub 预发布。"],
     ], [CONTENT * .24, CONTENT * .76])
     shots = Table([[Image(str(DETAIL_SHOT), width=190, height=338),
                     Image(str(FEEDBACK_SHOT), width=190, height=338)]],
@@ -225,7 +270,12 @@ def build(output):
 
     # Page 4: historic agent evidence, release, and official submission status.
     story.extend([p("模型证据与交付", title), p("按批次陈述结果，按文件哈希复核本版", subtitle)])
-    section("真实模型轨迹（历史 v0.6.15）", "冻结 P1B 批次使用 DeepSeek Flash，在 API 36 模拟器上完成 42 个终态：正例 16/18，主案例 2/3，反例明确拒绝 6/6，独立留出 3/3；主案例没有达到预设 3/3 联合门槛，同模型一次构建对照为 6/6，不能宣称多轮智能体普遍优于一次构建。P01 巡检单的一次轨迹中，首次安装后运行报错，模型继续修改并再次构建，独立验收通过；它是反馈续修实例，不是当前 EXE 的新模型测试。")
+    section("当前源码真实模型对照（P03）", "按运行前冻结方案，以团队自制离线计时器和 API 36 模拟器检验未内置功能需求：点击开始计时后分别显示第 1、2 次状态。当前 v0.6.31 Python 实现调用 DeepSeek Flash；不是 EXE 原生窗口模型对话。")
+    table(["组别", "模型用量", "独立设备结果"], [
+        ["Agent", "10 次，43,291 tokens；1 次构建", "安装、启动和四步行为通过。"],
+        ["同模型一次构建", "7 次，29,789 tokens；1 次构建", "安装、启动和四步行为通过。"],
+    ], [CONTENT * .25, CONTENT * .37, CONTENT * .38])
+    section("历史反馈修复", "Sensor Readout 的真实 Flash 探索轮曾基于失败候选、截图和后续崩溃草稿自行编辑、构建、测试并发布 APK；本轮重新冷启动模拟器安装同一哈希包，详情页图例与采样率相距 52 像素、两帧图表变化 719 个蓝色像素，未见崩溃。它不是当前 P03 同条件对照的成绩，也不代表 ARM64 真机读数。历史 v0.6.15 冻结 P1B 主案例 2/3、同模型一次构建 6/6，未达联合门槛。")
     table(["当前交付", "证据与状态"], [
         ["Windows 程序", "v0.6.31 EXE 自检通过；本机完整 env 核对 1261 个文件、Java、ADB、Apktool。公开试用 ZIP 随附 EXE、WebView2 和空 old_apk 等启动文件，Android 组件首次按需下载。"],
         ["隔离迁移", "公开 ZIP 在开发机独立目录解压，剔除开发 SDK/Java 路径后 EXE 自检与本地工作台服务启动通过；尚不是全新 Windows 主机验收。"],
@@ -261,10 +311,14 @@ def build(output):
                for path in (EXE, WINDOWS_ZIP, APK, UI, DEVICE, REPEAT, FLASH_REPEAT,
                             PORTABLE, PUBLIC, VIDEO, COHORT, P01_RESULT, P01_ACCEPTANCE,
                             P01_TRACE, P01_CANDIDATE, WORKBENCH_SHOT,
-                            DETAIL_SHOT, FEEDBACK_SHOT)}
+                            DETAIL_SHOT, FEEDBACK_SHOT,
+                            P03_AGENT_SUMMARY, P03_AGENT_ACCEPTANCE, P03_AGENT_TRACE,
+                            P03_AGENT_APK, P03_CONTROL_SUMMARY, P03_CONTROL_ACCEPTANCE,
+                            P03_CONTROL_APK, SENSOR_REPEAT, SENSOR_VISUAL)}
     receipt = {"role": "F01 support proposal candidate; official DOCX still required",
                "pdf": str(output), "pdf_sha256": digest(output), "version": "0.6.31",
-               "sources": sources, "model_called_for_this_version": False,
+               "sources": sources, "model_called_in_current_python_implementation": True,
+               "model_called_via_current_exe_gui": False,
                "android16_arm64_phone_verified": False, "submitted": False}
     output.with_suffix(".json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
