@@ -59,6 +59,11 @@ def git(*args: str) -> bytes:
     return subprocess.check_output(["git", *args], cwd=ROOT)
 
 
+def default_output() -> Path:
+    commit = git("rev-parse", "--short=12", "HEAD").decode("ascii").strip()
+    return ROOT / "交付/2026-12-03-当前版候选" / f"重邮GGBond-F01-v0.6.31-技术复核附件-{commit}.zip"
+
+
 def source_archive() -> tuple[str, bytes, int]:
     commit = git("rev-parse", "HEAD").decode().strip()
     original = git("archive", "--format=zip", "HEAD")
@@ -85,6 +90,8 @@ def build(output: Path) -> dict:
         raise FileExistsError(output)
     if git("status", "--porcelain").strip():
         raise RuntimeError("Commit and push the current source before freezing review material")
+    if git("rev-parse", "HEAD").strip() != git("rev-parse", "@{upstream}").strip():
+        raise RuntimeError("Push the current commit before freezing review material")
     for path, expected in EXPECTED.items():
         if not path.is_file() or file_digest(path) != expected:
             raise ValueError("Frozen release or evidence changed: " + str(path))
@@ -178,7 +185,6 @@ def build(output: Path) -> dict:
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path,
-                        default=ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-v0.6.31-技术复核附件.zip")
+    parser.add_argument("--output", type=Path, default=default_output())
     args = parser.parse_args()
     print(json.dumps(build(args.output), ensure_ascii=False))
