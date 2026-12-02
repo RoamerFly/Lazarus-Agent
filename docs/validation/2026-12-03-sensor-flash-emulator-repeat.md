@@ -31,3 +31,17 @@ E:/A-Environment/Python/Python310/python.exe tools/evaluate_sensor_visual.py `
 ```
 
 脚本和截图依赖本机已下载的 Android SDK、JRE、RapidOCR、OpenCV 与 NumPy。下一项设备验收是在用户重新连接并授权 Android 16 ARM64 真机后，对**同一哈希** APK 检查安装、页面、真实读数与崩溃日志；本记录只证明模拟器范围。
+
+## 用户暂缓连接真机后的再次安装验证
+
+用户要求先做模拟器验证。本轮开始时 `adb devices -l` 为空，使用 `tools/run_r9_sensor_functional.py` 再次冷启动任务专用 `ReviverBench36`，全新安装上述同一 SHA-256 的 APK。设备回报 API 36、`x86_64`；安装及冷启动退出码均为 0，启动状态为 `COLD`。点击首页加速度条目后，前台为 `ReadoutActivity`、应用 PID 为 `1850`，按该 PID 筛选的日志未发现 `FATAL EXCEPTION` 或 `Fatal signal`。脚本结束后关闭模拟器，ADB 设备列表恢复为空。
+
+人工查看本轮详情截图：X/Y/Z 图例和 `Samplerate: 1/100 ms` 分别处于图表下方和独立底栏，未见重叠。本轮只取单张详情截图，因此持续更新的证据仍以上述两帧图像判定为准；模拟器不证明真机传感器读数准确。未调用模型、修改或重建 APK。
+
+原始记录在本机忽略目录 `build/f01-sensor-after-restart-20261203/`：`receipt.json` SHA-256 `4d39363af2b058a9ea983192c407606cf819cb1824c666894537d8d4fb65ffbb`，首页截图 SHA-256 `793990209a90e14f0ef38f95abe45280c87c6ed06f36629206ce876fc674b528`，详情截图 SHA-256 `2dc19909ce07baa00c15d0020cdfabc64884e3e0ee3af840ca597e1e2085a87d`。
+
+```powershell
+$env:F01_R9_FUNCTIONAL_APK = 'E:\Agent\projects\电科网信杯\main_project\artifacts\verified\Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk'
+$env:F01_R9_FUNCTIONAL_OUT = 'E:\Agent\projects\电科网信杯\main_project\build\f01-sensor-after-restart-20261203'
+E:/A-Environment/Python/Python310/python.exe tools/run_r9_sensor_functional.py
+```
