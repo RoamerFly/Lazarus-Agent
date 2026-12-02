@@ -548,6 +548,28 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(any(row.get("content") == "本轮模型预算上限为 65000 tokens"
                             for row in messages))
 
+    def test_task_budget_refuses_a_predicted_oversized_next_request(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        calls = []
+
+        def model(_url, _payload, _key, **kwargs):
+            calls.append(1)
+            kwargs["observe_usage"]({"prompt_tokens": 8500, "completion_tokens": 100,
+                                      "total_tokens": 8600}, "deepseek-flash", None)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "first", "function": {"name": "list_files", "arguments": json.dumps(
+                    {"pattern": "res/*"})}}]}
+
+        with (patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "10000"}),
+              patch("feature_agent._request", side_effect=model)):
+            with self.assertRaisesRegex(ModelToolError, "预计下一次模型请求将超过"):
+                _loop(session, [{"role": "system", "content": "rules"},
+                                {"role": "user", "content": "fix arbitrary APK behavior"}],
+                      tool_definitions(False),
+                      {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertEqual(len(calls), 1)
+
     def test_three_large_method_reads_keep_first_body_for_next_edit_decision(self):
         name = "smali/example/Screen.smali"
         path = self.root / name

@@ -39,6 +39,34 @@ class RuntimeFeedbackTests(unittest.TestCase):
                 if state["status"] != "running": break
                 time.sleep(.01)
             self.assertIn("草稿和反馈已保留", state["messages"][-1]["text"])
+            self.assertIn("预算耗尽", state["messages"][-1]["text"])
+            self.assertEqual(state["messages"][-1]["tone"], "error")
+
+    def test_budget_failure_without_draft_stays_visible_in_last_chat_message(self):
+        from fastapi.testclient import TestClient
+        import workbench
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=__import__("model_tools").ModelToolError("模型 token 用量达到上限")), \
+                patch.object(workbench, "ready", return_value=False):
+            job = "f" * 32
+            folder = Path(temporary) / job
+            folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                   "package": {"package": "sample.app", "sha256": "hash"}})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            response = client.post(f"/api/jobs/{job}/message", json={"kind": "issue",
+                "text": "请修复冷启动行为", "use_configured_model": True},
+                headers={"x-reviver-token": workbench.TOKEN})
+            self.assertEqual(response.status_code, 200)
+            for _ in range(100):
+                state = client.get(f"/api/jobs/{job}").json()
+                if state["status"] != "running": break
+                time.sleep(.01)
+            self.assertEqual(state["status"], "ready")
+            self.assertIn("本轮未生成 APK。模型 token 用量达到上限", state["messages"][-1]["text"])
+            self.assertEqual(state["messages"][-1]["tone"], "error")
+            self.assertIsNone(state.get("latest_feature_candidate"))
 
     def test_workbench_passes_failed_draft_to_feedback_continuation(self):
         from fastapi.testclient import TestClient

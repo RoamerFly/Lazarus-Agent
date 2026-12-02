@@ -60,6 +60,9 @@ dialog::-webkit-scrollbar, .modal-content::-webkit-scrollbar, .messages::-webkit
 
 .composer .row { grid-template-columns:auto minmax(0,1fr) auto; }
 .bubble > a { display:block; width:fit-content; max-width:100%; margin-top:8px; }
+.bubble.assistant.error { background:#fff0f0; border:1px solid #d23a45; color:#a51c2c; font-weight:600; }
+.bubble.assistant.success { background:#e7f8ef; border:1px solid #289463; color:#146b46; font-weight:600; }
+.bubble.assistant.warning { background:#fff8e8; border:1px solid #c89433; color:#775317; }
 
 /* Pair related criteria in large forms instead of stacking every field. */
 @media(min-width:760px) {

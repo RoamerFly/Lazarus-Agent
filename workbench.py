@@ -340,7 +340,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         history = [{"role": m["role"], "text": m.get("text", "")[:1800]}
                    for m in state.get("messages", [])[:-2]
                    if not m.get("agent_progress") and not (m["role"] == "assistant" and
-                       str(m.get("text", "")).startswith(("本轮模型未能完成修改", "已记录问题。")))][-12:]
+                       str(m.get("text", "")).startswith(("本轮模型未能完成修改", "本轮未生成 APK", "已记录问题。")))][-12:]
         def make_tester(api):
             return AgentDevice(device, folder.name, api, TOOLS, progress)
 
@@ -351,13 +351,15 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
                        if isinstance(draft_id, str) and re.fullmatch(r"[a-f0-9]{32}", draft_id) else None)
         if draft_trace is not None and not draft_trace.is_file():
             draft_trace = None
+        failure_text = None
         try:
             result = run_feature(source, output, TOOLS, primary, expected_hash,
                                  body["text"], config, progress, history=history, tester=tester,
                                  acceptance_steps=steps, feedback_image=body.get("attachment"),
                                  runtime_context=body.get("runtime_context"), resume_trace=draft_trace)
         except ModelToolError as exc:
-            add_message(state, "assistant", "本轮模型未能完成修改。" + str(exc))
+            failure_text = str(exc).replace(config.get("key", ""), "<model-key>") if config.get("key") else str(exc)
+            add_message(state, "assistant", "本轮模型未能完成修改。" + failure_text[:400], tone="error")
             if ((output.parent / "agent-trace.json").is_file() and
                     (output.parent / "changes.diff").is_file() and
                     (output.parent / "changes.diff").stat().st_size > 0):
@@ -367,8 +369,11 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             archive_version(folder, state)
             legacy_body = {**body, "task": None} if "steps" in (body.get("task") or {}) else body
             record_feedback(folder, state, legacy_body, existing_message=user_message)
-            if state.get("last_feature_draft"):
-                state["messages"][-1]["text"] = "本轮未生成 APK；草稿和反馈已保留。可直接继续修复，或补充新证据。"
+            if failure_text:
+                followup = ("草稿和反馈已保留，可直接继续修复。" if state.get("last_feature_draft")
+                            else "反馈已保留，可补充线索后继续修复。")
+                state["messages"][-1].update(text="本轮未生成 APK。" + failure_text[:350] + "\n" + followup,
+                                              tone="error")
         elif result["outcome"] == "candidate":
             state.pop("last_feature_draft", None)
             from diagnose import manifest_changes
@@ -392,14 +397,15 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             else:
                 level += "独立验收未全部通过，请查看逐系统报告。"
             add_message(state, "assistant", level + "\n\nAgent 说明：\n" + result["summary"],
-                        feature_candidate_id=run_id)
+                        feature_candidate_id=run_id,
+                        tone="success" if acceptance["status"] == "behavior-verified" else "warning")
         else:
             add_message(state, "assistant", result["summary"])
             state.setdefault("agent_analyses", {})[run_id] = result
         state["status"] = "ready"
     except Exception as exc:
         state["status"] = "error"
-        add_message(state, "assistant", "本轮未生成可下载的候选 APK。" + str(exc)[:600])
+        add_message(state, "assistant", "本轮未生成可下载的候选 APK。" + str(exc)[:600], tone="error")
     finally:
         try:
             state["updated"] = now()

@@ -278,7 +278,7 @@ function renderChat(busy){
   while(chat.children.length>prefix)chat.lastElementChild.remove();
   const additions=document.createDocumentFragment();
   for(const m of entries.slice(prefix)){
-    const bubble=document.createElement("div");bubble.className="bubble "+m.role;bubble.textContent=(m.kind&&m.version?"V"+m.version+" · ":"")+m.text;
+    const bubble=document.createElement("div");bubble.className="bubble "+m.role+( ["success","warning","error"].includes(m.tone)?" "+m.tone:"");bubble.textContent=(m.kind&&m.version?"V"+m.version+" · ":"")+m.text;
     if(m.attachment){const image=document.createElement("img");image.alt="问题截图";image.src=path("/attachments/"+m.attachment);bubble.append(image);}
     if(m.localization_id||m.feature_candidate_id){
       const link=document.createElement("a");
