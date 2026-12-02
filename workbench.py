@@ -331,7 +331,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         save(folder, state)
 
     try:
-        from feature_agent import run as run_feature
+        from feature_agent import run as run_feature, resumable_trace
         from model_tools import ModelToolError
         from agent_device import AgentDevice
         from agent_acceptance import verify
@@ -360,9 +360,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         except ModelToolError as exc:
             failure_text = str(exc).replace(config.get("key", ""), "<model-key>") if config.get("key") else str(exc)
             add_message(state, "assistant", "本轮模型未能完成修改。" + failure_text[:400], tone="error")
-            if ((output.parent / "agent-trace.json").is_file() and
-                    (output.parent / "changes.diff").is_file() and
-                    (output.parent / "changes.diff").stat().st_size > 0):
+            if resumable_trace(output.parent / "agent-trace.json", expected_hash):
                 state["last_feature_draft"] = run_id
             result = None
         if result is None:
@@ -370,7 +368,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             legacy_body = {**body, "task": None} if "steps" in (body.get("task") or {}) else body
             record_feedback(folder, state, legacy_body, existing_message=user_message)
             if failure_text:
-                followup = ("草稿和反馈已保留，可直接继续修复。" if state.get("last_feature_draft")
+                followup = ("分析记录和反馈已保留，可点击「继续修复」。" if state.get("last_feature_draft")
                             else "反馈已保留，可补充线索后继续修复。")
                 state["messages"][-1].update(text="本轮未生成 APK。" + failure_text[:350] + "\n" + followup,
                                               tone="error")

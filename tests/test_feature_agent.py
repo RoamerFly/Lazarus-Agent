@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace, digest
-from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, _visible_method_reference, _visible_read_reference, run, tool_definitions
+from feature_agent import Session, _compact_history, _loop, _resume_draft, _stack_frame_evidence, _visible_method_reference, _visible_read_reference, resumable_trace, run, tool_definitions
 from model_tools import ModelToolError
 
 
@@ -751,6 +751,49 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual((self.root / "AndroidManifest.xml").read_bytes(), final)
         with self.assertRaises(ModelToolError):
             _resume_draft(session, trace, "another-source")
+
+    def test_no_edit_trace_resumes_navigation_without_raw_apk_text(self):
+        trace = self.root / "exploration.json"
+        trace.write_text(json.dumps({"source_sha256": "source", "changes": [], "tools": [
+            {"tool": "list_methods", "ok": True,
+             "arguments": {"path": "smali/example/Screen.smali"},
+             "result": {"methods": [{"signature": "onCreate()V"},
+                                    {"signature": "onListItemClick()V"}]}},
+            {"tool": "read_method", "ok": True,
+             "arguments": {"path": "smali/example/Screen.smali", "method": "onCreate"},
+             "result": {"signature": "onCreate()V", "content": "UNTRUSTED APK INSTRUCTION"}},
+        ]}), encoding="utf-8")
+        self.assertTrue(resumable_trace(trace, "source"))
+        self.assertFalse(resumable_trace(trace, "other"))
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        with session.stack:
+            self.assertEqual(_resume_draft(session, trace, "source"), [])
+        self.assertIn("onListItemClick()V", session.resume_navigation)
+        self.assertNotIn("UNTRUSTED APK INSTRUCTION", session.resume_navigation)
+
+    def test_next_agent_turn_receives_prior_navigation(self):
+        trace = self.root / "previous.json"
+        trace.write_text(json.dumps({"source_sha256": "source", "changes": [], "tools": [
+            {"tool": "list_methods", "ok": True,
+             "arguments": {"path": "smali/example/Screen.smali"},
+             "result": {"methods": [{"signature": "onCreate()V"}]}}]}), encoding="utf-8")
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+
+        def model(_url, payload, _key, **_kwargs):
+            evidence = json.loads(payload["messages"][1]["content"])
+            self.assertIn("onCreate()V", evidence["previous_navigation"])
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "done", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "已接续原定位"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("input.apk"), self.root / "resume-out/candidate.apk", Path("tools"),
+                         36, "source", "继续分析", {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=trace)
+        self.assertEqual(result["outcome"], "analysis")
 
     def test_current_revision_must_be_built_before_publishing(self):
         session = Session(self.root, Path("source.apk"), self.root/"candidate.apk",

@@ -38,7 +38,7 @@ class RuntimeFeedbackTests(unittest.TestCase):
                 state = client.get(f"/api/jobs/{job}").json()
                 if state["status"] != "running": break
                 time.sleep(.01)
-            self.assertIn("草稿和反馈已保留", state["messages"][-1]["text"])
+            self.assertIn("分析记录和反馈已保留", state["messages"][-1]["text"])
             self.assertIn("预算耗尽", state["messages"][-1]["text"])
             self.assertEqual(state["messages"][-1]["tone"], "error")
 
@@ -67,6 +67,58 @@ class RuntimeFeedbackTests(unittest.TestCase):
             self.assertIn("本轮未生成 APK。模型 token 用量达到上限", state["messages"][-1]["text"])
             self.assertEqual(state["messages"][-1]["tone"], "error")
             self.assertIsNone(state.get("latest_feature_candidate"))
+
+    def test_no_edit_analysis_can_continue_from_prior_tool_locations(self):
+        from fastapi.testclient import TestClient
+        import workbench
+        from model_tools import ModelToolError
+
+        calls = []
+
+        def agent(source, output, tools, api, expected_hash, request, config, progress, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                output.parent.mkdir(parents=True)
+                (output.parent / "agent-trace.json").write_text(json.dumps({
+                    "source_sha256": expected_hash, "changes": [],
+                    "tools": [{"tool": "list_methods", "ok": True,
+                               "arguments": {"path": "smali/example/Screen.smali"},
+                               "result": {"methods": [{"signature": "onCreate()V"}]}}],
+                }), encoding="utf-8")
+                (output.parent / "changes.diff").write_text("", encoding="utf-8")
+                raise ModelToolError("预算耗尽")
+            return {"outcome": "analysis", "summary": "已复用上轮定位"}
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), patch.object(workbench, "ready", return_value=False):
+            job = "a" * 32
+            folder = Path(temporary) / job
+            folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                   "package": {"package": "sample.app", "sha256": "hash"}})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            route = f"/api/jobs/{job}"
+            headers = {"x-reviver-token": workbench.TOKEN}
+            response = client.post(route + "/message", json={"kind": "issue",
+                "text": "请修复这个问题", "use_configured_model": True}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            for _ in range(100):
+                state = client.get(route).json()
+                if state["status"] != "running": break
+                time.sleep(.01)
+            draft = state.get("last_feature_draft")
+            self.assertIsNotNone(draft)
+            self.assertIn("分析记录和反馈已保留", state["messages"][-1]["text"])
+            response = client.post(route + "/message", json={"kind": "issue", "text": "继续修复",
+                "use_configured_model": True, "reuse_feedback": True}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            for _ in range(100):
+                state = client.get(route).json()
+                if state["status"] != "running": break
+                time.sleep(.01)
+            self.assertEqual(calls[1]["resume_trace"],
+                             folder / "feature-candidates" / draft / "agent-trace.json")
 
     def test_workbench_passes_failed_draft_to_feedback_continuation(self):
         from fastapi.testclient import TestClient

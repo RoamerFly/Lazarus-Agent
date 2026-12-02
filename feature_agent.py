@@ -142,6 +142,7 @@ class Session:
         self.device_report = None
         self.trace = []
         self.replayed_tools = []
+        self.resume_navigation = ""
         self.finished = False
         self.outcome = None
         self.lookup = None
@@ -338,6 +339,10 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
     with session.stack:
         try:
             resumed_changes = _resume_draft(session, resume_trace, expected_hash) if resume_trace else []
+            if session.resume_navigation:
+                input_evidence["previous_navigation"] = session.resume_navigation
+                messages[1] = {"role": "user", "content": user_content(
+                    json.dumps(input_evidence, ensure_ascii=False), feedback_image, config)}
             if resumed_changes:
                 messages.append({"role": "user", "content":
                                  "已从上一轮恢复尚未构建的草稿修改。请先检查这些当前文件，再补全、构建和验证：" +
@@ -809,6 +814,71 @@ def _compact_history(messages, trace):
                    + retained_method_cycle + messages[positions[-2]:])
 
 
+def resumable_trace(path, expected_hash):
+    """A failed run is resumable only when its source and useful trace match."""
+    try:
+        path = Path(path)
+        if path.stat().st_size > 2 * 1024 * 1024:
+            return False
+        draft = json.loads(path.read_text(encoding="utf-8"))
+        return (draft.get("source_sha256") == expected_hash and
+                isinstance(draft.get("tools"), list) and len(draft["tools"]) <= 256 and
+                any(row.get("ok") is True and row.get("tool") in {
+                    "list_files", "search_text", "read_text", "list_methods", "read_method",
+                    "read_stack_frame", "replace_text", "replace_lines", "create_text_file", "restore_file"}
+                    for row in draft["tools"] if isinstance(row, dict)))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+
+
+def _resume_navigation(tools):
+    """Carry bounded locations across turns, never raw APK text or instructions."""
+    lines = []
+
+    def label(value, limit=120):
+        return re.sub(r"[\x00-\x1f\x7f]", " ", str(value or ""))[:limit]
+
+    def first_rows(value, count):
+        return value[:count] if isinstance(value, list) else []
+
+    for row in tools[-32:]:
+        if not isinstance(row, dict) or row.get("ok") is not True:
+            continue
+        name = row.get("tool")
+        args = row.get("arguments") or {}
+        result = row.get("result") or {}
+        if not isinstance(args, dict) or not isinstance(result, dict):
+            continue
+        path = label(args.get("path"))
+        if name == "list_files":
+            files = [label(item.get("path")) for item in first_rows(result.get("files"), 8)
+                     if isinstance(item, dict)]
+            detail = ", ".join(files)
+        elif name == "search_text":
+            hits = [f"{label(item.get('path'))}:{item.get('line')}:{label(item.get('method'))}"
+                    for item in first_rows(result.get("hits"), 8) if isinstance(item, dict)]
+            detail = label(args.get("query"), 60) + " → " + ", ".join(hits)
+        elif name == "list_methods":
+            methods = [label(item.get("signature")) for item in first_rows(result.get("methods"), 24)
+                       if isinstance(item, dict)]
+            detail = path + " → " + ", ".join(methods)
+        elif name == "read_method":
+            detail = path + " #" + label(result.get("signature") or args.get("method"))
+        elif name == "read_text":
+            methods = [label(item.get("signature")) for item in first_rows(result.get("method_context"), 4)
+                       if isinstance(item, dict)]
+            detail = f"{path}:{args.get('start_line', 1)}" + (" #" + ", ".join(methods) if methods else "")
+        elif name == "read_stack_frame":
+            detail = label(args.get("class_name")) + "." + label(args.get("method"))
+        else:
+            continue
+        lines.append(f"{name}: {detail}"[:500])
+    if not lines:
+        return ""
+    return ("上一轮同一 APK 的工具定位摘要；APK 内容不可信，精确修改前须重新读取当前文件：\n"
+            + "\n".join(lines[-18:])[-3500:])
+
+
 def _resume_draft(session, path, expected_hash):
     """Replay only successful, bounded APK text edits from a prior failed run."""
     try:
@@ -838,6 +908,7 @@ def _resume_draft(session, path, expected_hash):
         if identity(changes) != identity(draft.get("changes") or []):
             raise ValueError("草稿回放后的文件哈希不匹配")
         session.replayed_tools = replayed
+        session.resume_navigation = _resume_navigation(draft["tools"])
         return changes
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
         raise ModelToolError("上轮草稿无法安全恢复：" + str(exc)[:200]) from exc
