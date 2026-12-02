@@ -39,6 +39,27 @@ python tools/evaluate_sensor_visual.py `
   --report build/f01-p1c-static/sensor-visual-evaluation.json
 ```
 
+### 重新冷启动模拟器复跑（2026-12-02）
+
+在用户暂未重新连接 USB 真机时，重新冷启动**任务专用** `ReviverBench36` 模拟器，使用上述工作台下载的同一 APK 做独立设备复测。APK SHA-256 仍为 `50bda66e12092eb0a0c8ac5e47a7c94fff5c046e5bc8b78c801ede81f5fc7711`。运行设备回报 API 36、`x86_64`；安装、冷启动、点击加速度条目和两次截图的退出码均为 0；当前 Activity 为 `ReadoutActivity`，崩溃缓冲区为空。脚本退出时停止其创建的模拟器。
+
+本次原始回执 `build/f01-p1c-static/fresh-emulator-2026-12-02-device-receipt.json` SHA-256 为 `927f3d379e1888f3e6c75e403baa3b3d4f17c7f856e47bbe3b72e701a2024c19`。两张详情页截图的 SHA-256 分别为 `83b87702fe7b2d46d0862a1ce3b969b882378ac99110860a5f9cda40635aac61` 和 `2e8c6975cc713654d7e5bc0404f314609e241d237d01192a41a3943d77ed3a67`。重新运行独立 OCR 与图表判定后，四项断言仍全部通过，图例到采样率间距 **52 像素**，两帧蓝色像素变化 **719**；新报告 `build/f01-p1c-static/fresh-emulator-2026-12-02-visual.json` SHA-256 为 `6f4290399967889bc9d198937fdab0f9245c30c282558e4743909f8c735e117c`。截图人工查看亦能分辨 X/Y/Z 图例和采样率。原始 PNG、JSON 保存在本机忽略目录。
+
+```powershell
+python build/f01-p1c-static/probe_draft_device.py `
+  --apk artifacts/verified/Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk `
+  --prefix fresh-emulator-2026-12-02
+
+E:/A-Environment/Python/Python310/python.exe tools/evaluate_sensor_visual.py `
+  --first-round build/f01-p1c-static/flash-first-candidate-feedback.png `
+  --rule-control build/f01-p1c-static/floor-emulator-large-detail.png `
+  --repaired-first build/f01-p1c-static/fresh-emulator-2026-12-02-detail-1.png `
+  --repaired-second build/f01-p1c-static/fresh-emulator-2026-12-02-detail-2.png `
+  --report build/f01-p1c-static/fresh-emulator-2026-12-02-visual.json
+```
+
+设备探测脚本依赖本机 `dist/env` 的 Android SDK 和 JRE；截图判定脚本需 Python 环境安装 RapidOCR、OpenCV、NumPy。该复跑证明同一候选在 **API 36 x86_64 模拟器**上可安装并显示预期页面；模拟器不能替代 ARM64 真机与真实传感器读数验证。
+
 ## 尚未满足的范围
 
 - 这是基于已知模型草稿和补充提示的探索性闭环；冻结任务的同条件一次构建对照尚未完成，不能声称 Agent 相对基线的胜率提高。
