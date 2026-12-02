@@ -13,4 +13,4 @@
 - `tools/verify_portable_env.py`：1261 个环境文件与清单一致；去掉开发机 PATH 后 EXE 自检、内置 Java、ADB、Apktool 均通过。回执为本机 `build/f01-r9-portable-verification.json`。
 - 受控桌面启动第二次回执 `build/f01-r9-desktop-smoke-2.json`：API、页面、原生窗口和 WebView2 初始化成功，关窗后服务日志记录退出，任务进程及端口清空，`forced_stop=false`。首次回执曾有 `forced_stop=true`，但进程及端口同样清空；复测用于消除退出方式的不确定性。该检查不等同于人工点击原生 WebView 页面。
 
-此前 [Sensor Readout 离线模拟器完整流程](2026-12-03-sensor-ui-offline-r8.md) 由上一版 EXE 完成，导出的 APK 仍可供 Android 16 设备试用；本次未用新 EXE 重跑完整导入与导出，因此不能把上一版工作台截图当作本版 UI 验收。下一步仍需完成真实模型反馈修复对照、Android 16 ARM64 真机复测、同版参赛材料与提交回执。
+此前 [Sensor Readout 离线模拟器完整流程](2026-12-03-sensor-ui-offline-r8.md) 由上一版 EXE 完成。新版 EXE 随后又完成了 [同版后端导入、修复、导出和独立模拟器功能复测](2026-12-03-sensor-r9-same-exe.md)；本版没有重新操作浏览器按钮，因此不能把上一版工作台截图当作本版 UI 验收。下一步仍需完成真实模型反馈修复对照、Android 16 ARM64 真机复测、同版参赛材料与提交回执。
