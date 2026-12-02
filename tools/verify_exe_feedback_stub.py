@@ -1,7 +1,9 @@
-"""Exercise a failed candidate and screenshot feedback through the frozen EXE.
+"""Exercise screenshot feedback through the frozen EXE.
 
-The local endpoint scripts tool calls and does not reason about the APK. This
-test covers state, image transport, version chaining, build and acceptance.
+The first round is scripted to produce a failing candidate. By default the
+second round is scripted too; --key-file sends only the feedback round to
+DeepSeek Flash. This checks state, image transport, version chaining, build
+and independent acceptance without rerunning a successful live trial.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ import sys
 import threading
 import time
 from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.verify_exe_agent_stub import (ADB, EXE, EXE_SHA256, ROOT, SOURCE,
@@ -40,6 +43,10 @@ class FeedbackStub(BaseHTTPRequestHandler):
     sequences: list[list[dict]] = [[], []]
     image_sha256: str | None = None
     error: str | None = None
+    live_key: str | None = None
+    live_calls = 0
+    live_tokens = 0
+    live_cap = 25_000
 
     def log_message(self, _format, *_args):
         pass
@@ -52,6 +59,35 @@ class FeedbackStub(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             offered = {row["function"]["name"] for row in payload["tools"]}
             phase = type(self).phase
+            if phase == 1 and type(self).live_key:
+                parts = payload["messages"][1]["content"]
+                image = next((part["image_url"]["url"] for part in parts
+                              if part.get("type") == "image_url"), None) if isinstance(parts, list) else None
+                if not image or not image.startswith("data:image/jpeg;base64,"):
+                    raise ValueError("Live feedback did not receive user screenshot")
+                type(self).image_sha256 = hashlib.sha256(
+                    base64.b64decode(image.split(",", 1)[1], validate=True)).hexdigest()
+                if type(self).live_calls >= 12 or type(self).live_tokens >= type(self).live_cap:
+                    raise RuntimeError("Live model call or token cap reached")
+                live_payload = {**payload, "model": "deepseek-flash",
+                                "thinking": {"type": "disabled"}}
+                outbound = Request("https://api.deepseek.com/chat/completions",
+                                   data=json.dumps(live_payload, ensure_ascii=False).encode("utf-8"),
+                                   headers={"Content-Type": "application/json",
+                                            "Authorization": "Bearer " + type(self).live_key})
+                with urlopen(outbound, timeout=60) as response:
+                    data = response.read(2 * 1024 * 1024 + 1)
+                if len(data) > 2 * 1024 * 1024:
+                    raise RuntimeError("Live model response too large")
+                decoded = json.loads(data)
+                type(self).live_calls += 1
+                type(self).live_tokens += int((decoded.get("usage") or {}).get("total_tokens") or 0)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             index = len(self.sequences[phase])
             prior = next((row for row in reversed(payload["messages"])
                           if row.get("role") == "tool"), None)
@@ -138,7 +174,20 @@ def download(base: str, token: str, job_id: str, run_id: str, target: Path):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--key-file", type=Path,
+                        help="Run only the second round with real DeepSeek Flash")
+    parser.add_argument("--token-cap", type=int, default=25_000)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if not 10_000 <= args.token_cap <= 30_000:
+        raise ValueError("Live token cap must be between 10,000 and 30,000")
+    live_key = None
+    if args.key_file:
+        live_key = args.key_file.read_text(encoding="utf-8-sig").strip()
+        if not live_key:
+            raise ValueError("Live model key file is empty")
+        if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+            raise RuntimeError("Commit test protocol before one-time live feedback trial")
     if not out.is_relative_to((ROOT / "build").resolve()) or out.exists():
         raise ValueError("Use a fresh ignored build directory")
     if sha(EXE) != EXE_SHA256 or sha(SOURCE) != SOURCE_SHA256:
@@ -153,6 +202,10 @@ def main():
     FeedbackStub.sequences = [[], []]
     FeedbackStub.image_sha256 = None
     FeedbackStub.error = None
+    FeedbackStub.live_key = live_key
+    FeedbackStub.live_calls = 0
+    FeedbackStub.live_tokens = 0
+    FeedbackStub.live_cap = args.token_cap
     server = ThreadingHTTPServer(("127.0.0.1", model_port), FeedbackStub)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -171,7 +224,10 @@ def main():
                                stderr=subprocess.DEVNULL,
                                creationflags=subprocess.CREATE_NO_WINDOW)
     receipt = {"exe_sha256": EXE_SHA256, "source_sha256": SOURCE_SHA256,
-               "model": "local-scripted-feedback-stub", "real_model_calls": 0}
+               "model": "deepseek-flash-second-round" if live_key else "local-scripted-feedback-stub",
+               "real_model_calls": 0,
+               "freeze_commit": subprocess.check_output(["git", "rev-parse", "HEAD"],
+                                                        cwd=ROOT, text=True).strip()}
     try:
         base = f"http://127.0.0.1:{app_port}"
         deadline = time.monotonic() + 70
@@ -232,18 +288,24 @@ def main():
                            ensure_ascii=False).encode("utf-8"))
         second = await_job(base, token, job_id)
         second_id = second.get("latest_feature_candidate")
+        receipt["second_job_status"] = second["status"]
+        receipt["second_job_error"] = second.get("error")
+        receipt["second_run_id"] = second_id
         if second["status"] != "ready" or not second_id or second_id == first_id or FeedbackStub.error:
             raise RuntimeError("Feedback candidate not published: " + str(FeedbackStub.error))
         second_info = second["feature_candidates"][second_id]
         second_hash = download(base, token, job_id, second_id, out / "repaired-candidate.apk")
         second_acceptance = second_info["acceptance"]
+        receipt["second_acceptance_status"] = second_acceptance["status"]
+        receipt["second_candidate_sha256"] = second_hash
+        receipt["second_source_sha256"] = second_info["source_sha256"]
         verified = request(base, f"/api/jobs/{job_id}/feature-candidates/{second_id}/verified", token)
         if (hashlib.sha256(verified).hexdigest() != second_hash or second_hash != second_info["sha256"] or
                 second_info["source_sha256"] != first_hash or
                 second_acceptance["status"] != "behavior-verified" or
                 second_acceptance["rows"][0]["comparison"] != "baseline-check-failed" or
                 FeedbackStub.image_sha256 != screenshot_hash or
-                [x["tool"] for x in FeedbackStub.sequences[1]] != SECOND_TOOLS):
+                (not live_key and [x["tool"] for x in FeedbackStub.sequences[1]] != SECOND_TOOLS)):
             raise RuntimeError("Feedback chain, screenshot or independent behavior check failed")
         receipt["second"] = {"run_id": second_id, "source_sha256": second_info["source_sha256"],
                              "candidate_sha256": second_hash,
@@ -262,6 +324,9 @@ def main():
                          ensure_ascii=False), flush=True)
     finally:
         receipt["stub_error"] = FeedbackStub.error
+        receipt["real_model_calls"] = FeedbackStub.live_calls
+        receipt["real_model_reported_tokens"] = FeedbackStub.live_tokens
+        FeedbackStub.live_key = None
         (out / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
         server.shutdown()
