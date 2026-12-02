@@ -35,3 +35,11 @@ DeepSeek `deepseek-flash` 运行结果：40 次模型请求，供应商返回的
 轨迹显示模型继续搜索已经定位的类和资源，且进入本轮时工作台带入了多条旧的进度与失败提示。后续工程改为只保留有意义的历史对话；恢复草稿且命中异常栈时，把历史进一步收敛到最近两条，并提示先处理直接崩溃、构建复测，再扩大检索。该调整已做离线测试，尚无新的真实模型成功证据。
 
 调整后的 219 项单元测试通过。新构建 `dist/Lazarus-Agent.exe` SHA-256 为 `ec247421a6e0b6f97f80d992d7c7ae46f4000246e0001f30d318f2d7f3c92147`；剔除开发机路径后的无窗口便携自检退出码 0，1261 个环境文件哈希通过，Java、ADB、Apktool 启动检查均为 0。本机原始回执：`build/f01-p1c-static/portable-after-stack-prefetch.json`。本段的 EXE 哈希才对应本段代码，前文哈希属于上一构建。
+
+## 工作台工具链离线回放（模型桩，不计 Agent 成绩）
+
+为区分模型决策失败与工作台工具链故障，在独立任务存储中复制首轮候选与同一失败草稿，由**脚本桩替代模型响应**，实际调用工作台的导入、对话、草稿恢复、`replace_text`、`build_apk`、`test_apk`、`device_action`、`read_runtime_evidence`、`finish` 和候选下载。没有调用模型 API，回执中的 `model_calls=6` 是脚本桩的六次响应，`model_usage.total_tokens=0`；不得与真实 Flash 成绩合并。
+
+脚本桩只对 `ReadoutActivity.onTick:234` 已定位的重复 `setContentView(chartView)` 进行单处修改。工作台完成一次回编签名，在专用 API 36 x86_64 模拟器安装、冷启动并点击加速度传感器；工具轨迹所列调用全部成功。候选 SHA-256 为 `6b66318ae29dca0534b0c155bbef4e9f4cba0e1f01fbe6dbae53be883bba712f`，本地候选文件与工作台 HTTP 下载均同哈希。独立验收报告的 `behavior-verified` **只覆盖首页传感器条目**：脚本提交的断言是首页存在 `Goldfish 3-axis Accelerometer`，原基线也通过该断言，报告比较结果为 `baseline-already-passed`；它不证明详情页排版优于基线。
+
+另将这一候选在模拟器临时设为 1260×2800、480 dpi 重新安装并进入详情。安装和启动退出码均为 0，崩溃缓冲区为空；本机截图 `build/f01-p1c-static/offline-replay-detail-2.png` 可见分开的 X/Y/Z 图例与 `Samplerate: 1/100 ms` 页脚。两帧图表区域有 1,404 个不同像素，说明画面有变化，**不等于真机传感器数值正确**。截图 SHA-256 为 `f5ec5b5d594abcc53a4aefa55bb67271f9c0cd84814fa187d66a52181037cb45`。本机原始回执在 `build/f01-p1c-static/offline-feedback-replay-receipt.json` 与 `offline-replay-device-receipt.json`，模拟器结束后已停止。下一步仍需真实模型自主做出修改，并在 ARM64 真机复测。
