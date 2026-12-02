@@ -1,0 +1,127 @@
+param(
+    [Parameter(Mandatory)][int]$Port,
+    [Parameter(Mandatory)][string]$Storage,
+    [Parameter(Mandatory)][string]$Receipt
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$exe = Join-Path $root 'dist\Lazarus-Agent.exe'
+$storagePath = [IO.Path]::GetFullPath((Join-Path $root $Storage))
+$receiptPath = [IO.Path]::GetFullPath((Join-Path $root $Receipt))
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'EXE missing' }
+if (Test-Path -LiteralPath $storagePath) { throw 'Isolated storage already exists; choose a new path' }
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+    throw "Port $Port is already in use"
+}
+New-Item -ItemType Directory -Path $storagePath -Force | Out-Null
+New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force | Out-Null
+$env:LAZARUS_STORAGE_ROOT = $storagePath
+$env:LAZARUS_MIGRATE_LEGACY = '0'
+$env:REVIVER_PORT = [string]$Port
+$env:REVIVER_MODEL_URL = ''
+$env:REVIVER_MODEL = ''
+$env:REVIVER_MODEL_KEY = ''
+$launcher = $null
+$childId = $null
+$failure = $null
+$configOk = $false
+$indexOk = $false
+$editingReady = $false
+$api36Ready = $false
+$windowTitle = ''
+$windowHandle = 0
+$webviewProcessObserved = $false
+$forcedStop = $false
+try {
+    $launcher = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru
+    $deadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $deadline) {
+        $child = Get-CimInstance Win32_Process -Filter "name='Lazarus-Agent.exe'" |
+            Where-Object { $_.ParentProcessId -eq $launcher.Id } | Select-Object -First 1
+        if ($child) { $childId = [int]$child.ProcessId }
+        try {
+            $config = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/config" -TimeoutSec 2
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2
+            $configOk = $config.desktop_protocol -eq 1
+            $indexOk = $page.StatusCode -eq 200 -and $page.Content -match 'Lazarus Agent'
+            $editingReady = [bool]$config.editing_ready
+            $api36Ready = [bool]$config.targets.'36'
+        } catch { }
+        if ($childId) {
+            $active = Get-Process -Id $childId -ErrorAction SilentlyContinue
+            if ($active) {
+                $windowTitle = [string]$active.MainWindowTitle
+                $windowHandle = [int64]$active.MainWindowHandle
+            }
+        }
+        if ($configOk -and $indexOk -and $childId -and $windowHandle -gt 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not ($configOk -and $indexOk -and $childId -and $windowHandle -gt 0)) {
+        throw 'API, index or native window did not become ready in 45 seconds'
+    }
+    # A native handle can precede the asynchronous WebView2 controller. Let it
+    # initialize before closing the window or the host records E_ABORT.
+    Start-Sleep -Seconds 8
+    $webviewProcessObserved = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) }).Count -gt 0
+} catch {
+    $failure = $_.Exception.Message
+} finally {
+    if ($childId) {
+        $active = Get-Process -Id $childId -ErrorAction SilentlyContinue
+        if ($active) {
+            [void]$active.CloseMainWindow()
+            try { Wait-Process -Id $childId -Timeout 20 -ErrorAction Stop } catch { }
+            if (Get-Process -Id $childId -ErrorAction SilentlyContinue) {
+                Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue
+                $forcedStop = $true
+            }
+        }
+    }
+    if ($launcher -and (Get-Process -Id $launcher.Id -ErrorAction SilentlyContinue)) {
+        try { Wait-Process -Id $launcher.Id -Timeout 10 -ErrorAction Stop } catch { }
+        if (Get-Process -Id $launcher.Id -ErrorAction SilentlyContinue) {
+            Stop-Process -Id $launcher.Id -Force -ErrorAction SilentlyContinue
+            $forcedStop = $true
+        }
+    }
+    Start-Sleep -Seconds 2
+}
+$log = Join-Path $storagePath 'data\logs\desktop.log'
+$shutdownLogged = (Test-Path -LiteralPath $log) -and
+    [bool](Select-String -LiteralPath $log -Pattern 'Application shutdown complete' -Quiet)
+$webviewInitError = (Test-Path -LiteralPath $log) -and
+    [bool](Select-String -LiteralPath $log -Pattern 'WebView2 initialization failed' -Quiet)
+$taskProcesses = @(Get-CimInstance Win32_Process -Filter "name='Lazarus-Agent.exe'" |
+    Where-Object { $_.ProcessId -eq $childId -or ($launcher -and $_.ProcessId -eq $launcher.Id) })
+$taskWebViews = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) })
+$listener = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+$receiptData = [ordered]@{
+    schema = 1
+    exe_sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+    isolated_port = $Port
+    isolated_storage = $storagePath
+    backend_ready = $configOk
+    index_ready = $indexOk
+    editing_ready = $editingReady
+    api36_ready = $api36Ready
+    pyinstaller_child_pid = $childId
+    window_title_observed = $windowTitle
+    window_handle_observed = $windowHandle
+    bundled_webview_profile_created = Test-Path -LiteralPath (Join-Path $storagePath 'data\desktop-webview2')
+    webview_process_observed = $webviewProcessObserved
+    webview_initialization_error_logged = $webviewInitError
+    server_shutdown_logged = $shutdownLogged
+    task_owned_processes_and_listening_port_cleared = $taskProcesses.Count -eq 0 -and $taskWebViews.Count -eq 0 -and $listener.Count -eq 0
+    forced_stop = $forcedStop
+    visual_layout_verified = $false
+    failure = $failure
+}
+[IO.File]::WriteAllText($receiptPath, ($receiptData | ConvertTo-Json -Depth 5),
+    [System.Text.UTF8Encoding]::new($false))
+Write-Output ($receiptData | ConvertTo-Json -Compress -Depth 5)
+if ($failure -or -not $configOk -or -not $indexOk -or -not $windowHandle -or
+        -not $webviewProcessObserved -or $webviewInitError -or -not $shutdownLogged -or
+        -not $receiptData.task_owned_processes_and_listening_port_cleared) { exit 1 }

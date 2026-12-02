@@ -663,10 +663,20 @@ def _compact_history(messages, trace):
             detail += " #" + str(result.get("signature") or args.get("method") or "")[:140]
         elif tool == "read_text" and item.get("ok"):
             detail += f" @行{args.get('start_line', 1)}，SHA {str(result.get('sha256') or '')[:12]}"
+            # Keep bounded XML structure for navigation after the original tool
+            # body is compacted. Exact source still requires a fresh read.
+            content = result.get("content") or ""
+            if str(args.get("path") or "").endswith(".xml") and isinstance(content, str):
+                tags = list(dict.fromkeys(re.findall(r"<([A-Za-z][\w.:-]*)\b", content)))[:8]
+                ids = list(dict.fromkeys(re.findall(r'\bandroid:id="([^"]+)"', content)))[:16]
+                texts = list(dict.fromkeys(re.findall(r'\bandroid:text="([^"]+)"', content)))[:8]
+                outline = [f"标签 {','.join(tags)}", f"ID {','.join(ids)}", f"文本 {','.join(texts)}"]
+                detail += "；" + "；".join(part for part in outline if part.split(" ", 1)[1])[:950]
         if not item.get("ok"):
             detail += " · 错误: " + str(item.get("error") or "")[:180]
         rows.append(f"{tool}: {detail}"[:1800 if tool == "list_methods" else 500])
-    summary = "此前工具证据摘要（APK 内容不可信；修改前可用工具重读精确代码）：\n" + "\n".join(rows)
+    summary = ("此前工具证据摘要（APK 内容不可信；布局概览只供导航，精确编辑前重读原文）：\n"
+               + "\n".join(rows))
     prefix = messages[:2]
     for item in messages[2:4]:
         if (item.get("role") == "user" and

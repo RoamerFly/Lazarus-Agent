@@ -12,7 +12,7 @@ from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DIR = ROOT / "交付/2026-12-02-当前版候选"
+DEFAULT_DIR = ROOT / "交付/2026-12-03-当前版候选"
 PDF_NAME = "遗留软件复活智能体-F01方案候选.pdf"
 ARCHIVE_NAME = "重邮GGBond-F01-方案与源码候选.zip"
 OMIT_PREFIXES = (".github/", "old_apk/", "交付/", "build/", "dist/", "artifacts/")
@@ -40,7 +40,7 @@ def tracked_files():
 
 
 def add(archive, name, data, checksums):
-    info = ZipInfo(name, date_time=(2026, 12, 2, 0, 0, 0))
+    info = ZipInfo(name, date_time=(2026, 12, 3, 0, 0, 0))
     info.compress_type = ZIP_DEFLATED
     info.external_attr = 0o644 << 16
     archive.writestr(info, data)
@@ -74,10 +74,10 @@ def build(output_dir):
         "同源对照-v2-Agent.json": ROOT / "build/f01-matched-feedback-v2/agent/receipt.json",
         "同源试验-v3-Agent.json": ROOT / "build/f01-matched-feedback-v3/agent/receipt.json",
         "同源试验-v4-Agent.json": ROOT / "build/f01-matched-feedback-v4/agent/receipt.json",
-        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-02-r3.json",
-        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-02-r3.json",
-        "桌面受控启动.json": ROOT / "build/f01-r3-desktop-smoke-verified.json",
-        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-02-r4.xml",
+        "便携环境验证.json": ROOT / "build/f01-portable-verification-2026-12-03-r6.json",
+        "桌面程序自检.json": ROOT / "build/f01-exe-selftest-2026-12-03-r6.json",
+        "桌面受控启动.json": ROOT / "build/f01-r6-desktop-smoke.json",
+        "单元测试.xml": ROOT / "build/f01-pytest-2026-12-03-r6.xml",
     }
     for path in evidence.values():
         if not path.is_file():

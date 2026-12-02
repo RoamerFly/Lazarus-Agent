@@ -429,6 +429,25 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn("old result", summary)
         self.assertLessEqual(len(summary), 5000)
 
+    def test_compaction_keeps_bounded_xml_navigation_without_full_body(self):
+        messages = [{"role": "system", "content": "rules"}, {"role": "user", "content": "fix"}]
+        for number in range(3):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {"name": "read_text", "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": "old result"}])
+        xml = ('1: <LinearLayout android:id="@id/page">\n'
+               '2: <TextView android:id="@id/status" android:text="@string/status" />\n'
+               '3: <TextView android:id="@id/secret" android:text="' + 'x' * 2000 + '" />')
+        trace = [{"tool": "read_text", "arguments": {"path": "res/layout/screen.xml"},
+                  "ok": True, "result": {"sha256": "a" * 64, "content": xml}}]
+        _compact_history(messages, trace)
+        summary = messages[2]["content"]
+        self.assertIn("标签 LinearLayout,TextView", summary)
+        self.assertIn("ID @id/page,@id/status,@id/secret", summary)
+        self.assertIn("@string/status", summary)
+        self.assertNotIn("x" * 1000, summary)
+        self.assertLessEqual(len(summary), 5000)
+
     def test_nonthinking_navigation_gets_one_budget_hint_per_threshold(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
                           Path("tools"), 36, {}, lambda _: None, None)

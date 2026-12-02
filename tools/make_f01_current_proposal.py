@@ -23,7 +23,7 @@ from reportlab.platypus import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = ROOT / "交付/2026-12-02-当前版候选/遗留软件复活智能体-F01方案候选.pdf"
+DEFAULT_OUTPUT = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选.pdf"
 TEAL = colors.HexColor("#076d69")
 INK = colors.HexColor("#1c353b")
 MUTED = colors.HexColor("#5a7075")
@@ -47,10 +47,10 @@ def build(output):
     cohort = ROOT / "docs/validation/f01-p1b/results.json"
     visual_report = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-visual.json"
     device_receipt = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-02-r3-device-receipt.json"
-    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-02-r3.json"
-    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-02-r3.json"
-    desktop_smoke = ROOT / "build/f01-r3-desktop-smoke-verified.json"
-    test_report = ROOT / "build/f01-pytest-2026-12-02-r4.xml"
+    portable_receipt = ROOT / "build/f01-portable-verification-2026-12-03-r6.json"
+    exe_selftest = ROOT / "build/f01-exe-selftest-2026-12-03-r6.json"
+    desktop_smoke = ROOT / "build/f01-r6-desktop-smoke.json"
+    test_report = ROOT / "build/f01-pytest-2026-12-03-r6.xml"
     for path in (exe, env_manifest, candidate, cohort, visual_report, device_receipt,
                  portable_receipt, exe_selftest, desktop_smoke, test_report):
         if not path.is_file():
@@ -86,12 +86,16 @@ def build(output):
             or smoke.get("window_title_observed") != "Lazarus Agent"
             or not all(smoke.get(key) for key in (
                 "backend_ready", "index_ready", "editing_ready", "api36_ready",
-                "bundled_webview_profile_created", "server_shutdown_logged",
+                "bundled_webview_profile_created", "webview_process_observed",
+                "server_shutdown_logged",
                 "task_owned_processes_and_listening_port_cleared"))
+            or smoke.get("webview_initialization_error_logged") is not False
+            or smoke.get("forced_stop") is not False
+            or smoke.get("failure") is not None
             or smoke.get("visual_layout_verified") is not False):
         raise ValueError("桌面受控启动回执与当前候选或证据边界不一致")
     suites = ET.parse(test_report).getroot().find("testsuite")
-    if suites is None or (int(suites.get("tests", "0")) != 236 or
+    if suites is None or (int(suites.get("tests", "0")) != 237 or
                           any(int(suites.get(key, "0")) for key in ("failures", "errors", "skipped"))):
         raise ValueError("当前单元测试回执与方案不一致")
 
@@ -172,7 +176,7 @@ def build(output):
         ["截图 OCR 与图表帧差", "X/Y/Z 图例与采样率可见，间距 52 像素，两帧蓝色轨迹变化 720 像素"],
         ["设备边界", "模拟器图表变化不证明 ARM64 真机传感器读数；待真机重连复核"],
     ], [CONTENT * .47, CONTENT * .53])
-    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。236 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。受控启动还确认本地工作台响应、原生窗口建立和退出清理；尚未验收窗口画面与实际点击。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
+    section("当前 Windows 候选", f"源码当前提交 {commit}；EXE 的应用实现提交 {app_commit}；本地 EXE SHA-256 {exe_hash}；便携环境清单 SHA-256 {env_hash}。237 项单元测试通过；剔除开发机 PATH 后的便携自检通过 1261 个环境文件哈希及内置 Java、ADB、Apktool 检查。受控启动确认本地工作台响应、原生窗口和 WebView2 初始化，并在关闭后清理进程；尚未验收窗口画面与实际点击。旧发布安装器与 11 月演示视频不冒充本次同版交付。")
     story.append(PageBreak())
 
     story.extend((p("部署、试点与提交", title), p("评委可复核什么，后续还需要什么", subtitle)))
@@ -199,7 +203,7 @@ def build(output):
         canvas.setStrokeColor(colors.HexColor("#cedfda"))
         canvas.line(52, 43, WIDTH - 52, 43)
         canvas.setFont("F01Song", 8)
-        canvas.drawString(52, 29, "2026-12-02 · 当前源码与设备证据；最终提交前须再冻结")
+        canvas.drawString(52, 29, "2026-12-03 · 当前源码与设备证据；最终提交前须再冻结")
         canvas.drawRightString(WIDTH - 52, 29, str(doc.page))
         canvas.restoreState()
 

@@ -179,8 +179,11 @@ def main():
         else:
             import uvicorn
             import workbench
+            # The operation lock below waits for an accepted repair. After it
+            # finishes, idle preview requests must not keep the window closing.
             server = uvicorn.Server(uvicorn.Config(workbench.app, host="127.0.0.1", port=port,
-                                    log_config=None, access_log=False, loop="asyncio", http="h11", ws="none"))
+                                    log_config=None, access_log=False, loop="asyncio", http="h11", ws="none",
+                                    timeout_graceful_shutdown=5))
             service = threading.Thread(target=server.run, kwargs={"sockets":[sock]})
             service.start()
             for _ in range(100):
