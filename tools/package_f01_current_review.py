@@ -15,7 +15,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PDF = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31.pdf"
+PDF = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31-flash-feedback.pdf"
 VIDEO = ROOT / "build/f01-r10-sensor-ui-video/同版界面操作精剪.mp4"
 EXE = ROOT / "dist/Lazarus-Agent.exe"
 WINDOWS_ZIP = ROOT / "交付/2026-12-03-当前版候选/Lazarus-Agent-windows-x64-online-v0.6.31.zip"
@@ -26,10 +26,13 @@ FEEDBACK_STUB_RECEIPT = ROOT / "build/f01-exe-feedback-stub-v0631/receipt.json"
 FLASH_DRAFT_TRACE = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/storage/data/jobs/e2dcc46984394563975ac924b033197d/feature-candidates/7fc16a33333544cd918b6fab12607c6b/agent-trace.json"
 FLASH_RECOVERY_RECEIPT = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/recovery-receipt.json"
 FLASH_RECOVERED_APK = ROOT / "build/f01-exe-feedback-flash-v0631-cap30/recovered-candidate.apk"
+FLASH_FINAL_RECEIPT = ROOT / "build/f01-exe-feedback-flash-v0631-final/receipt.json"
+FLASH_FINAL_TRACE = ROOT / "build/f01-exe-feedback-flash-v0631-final/storage/data/jobs/191632cb66174d83bde0de8922824321/feature-candidates/55b21f4f1855471983151d2c5e42664e/agent-trace.json"
+FLASH_FINAL_APK = ROOT / "build/f01-exe-feedback-flash-v0631-final/repaired-candidate.apk"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
-    PDF: "956c0bb92d1634cad06f900a2972fcbf445ca110c317c5f19dac7ebf8c7df9d1",
+    PDF: "589670cd036124c6f3162d9f0456c4e0b825707d68e3476b9d292b12443830f8",
     VIDEO: "15ea4368940974a3eb021dbe572673bd5b86aae80f186d9d5b847e10be2b2359",
     AGENT_ACCEPTANCE: "4379505adf5a6b9235874c29b31d80878aca6624306ee5ff7cf34822cbefe696",
     CONTROL_ACCEPTANCE: "ae44d0a88d61e6f09e83cc6435142e610ff85d37b574c349378b22e9a9f420aa",
@@ -38,6 +41,9 @@ EXPECTED = {
     FLASH_DRAFT_TRACE: "34dfc144ea258fcefaafdaa5402e0f93e5db83ff6e6a08191f08aa05df5e76ce",
     FLASH_RECOVERY_RECEIPT: "4ac0073c9578a5bad216c920612d8cf6477c98e778febf8ff7ffab9a7279a4ce",
     FLASH_RECOVERED_APK: "7b04eac9483f1c0ec9afcc74467cacd7bfeceaf64fbba68ec740bfd53b14a234",
+    FLASH_FINAL_RECEIPT: "053479e1fa32abb9383b935aa43d38bf433963d9d30296b9616648e8cc0606c8",
+    FLASH_FINAL_TRACE: "bd30ac9ece55d8cd782a7bd6d5bca2724b7728ad094342417ca4f0870cde5f62",
+    FLASH_FINAL_APK: "5c83df7af0ef3db3ee7ea86b8891421be290a2898015dfb22fd19ba7fc3430ae",
 }
 SKIP_PREFIXES = (".github/", "old_apk/", "dist/", "build/", "artifacts/", "交付/")
 SKIP_FILES = frozenset({"AGENTS.md", ".gitignore"})
@@ -120,9 +126,23 @@ def build(output: Path) -> dict:
             not {"replace_text", "build_apk", "test_apk", "device_action"}.issubset(tools) or
             not any(row.get("model") == "deepseek-flash" for row in trace["model_versions"])):
         raise ValueError("Flash draft and scripted recovery do not match the frozen evidence")
+    final = json.loads(FLASH_FINAL_RECEIPT.read_text(encoding="utf-8"))
+    final_trace = json.loads(FLASH_FINAL_TRACE.read_text(encoding="utf-8"))
+    live_tools = [row.get("tool") for row in final_trace["tools"] if row.get("ok") is True]
+    if (final["exe_sha256"] != EXPECTED[EXE] or final["real_model_calls"] != 9
+            or final["real_model_reported_tokens"] != 41196 or final["stub_error"] is not None
+            or final["first"]["acceptance_status"] != "incomplete"
+            or final["second"]["acceptance_status"] != "behavior-verified"
+            or final["second"]["candidate_sha256"] != EXPECTED[FLASH_FINAL_APK]
+            or final["second"]["source_sha256"] != final["first"]["candidate_sha256"]
+            or final["second"]["feedback_image_sha256"] != final["first"]["screenshot_sha256"]
+            or final_trace["model_calls"] != 9 or final_trace["outcome"]["outcome"] != "candidate"
+            or not any(row.get("model") == "deepseek-flash" for row in final_trace["model_versions"])
+            or not {"replace_text", "build_apk", "test_apk", "device_action", "finish"}.issubset(live_tools)):
+        raise ValueError("Completed EXE Flash feedback trial changed")
     agent = json.loads(AGENT_ACCEPTANCE.read_text(encoding="utf-8"))
     control = json.loads(CONTROL_ACCEPTANCE.read_text(encoding="utf-8"))
-    if agent["status"] != control["status"] != "behavior-verified":
+    if agent["status"] != "behavior-verified" or control["status"] != "behavior-verified":
         raise ValueError("P03 comparison evidence changed")
 
     note = ("# F01 v0.6.31 技术复核附件\n\n"
@@ -134,8 +154,9 @@ def build(output: Path) -> dict:
             "Android SDK、密钥或私人设备截图。\n\n"
             "P03 是当前源码的真实 DeepSeek Flash 对照：Agent 与同模型一次构建均通过四步行为，"
             "不能据此称 Agent 更优。EXE 协议桩只验证打包工具链，不能作为模型自主决策成绩。"
-            "Flash 草稿由真实模型修改、回编和设备点击；最后的 APK 是固定收尾恢复产物，"
-            "不能宣称完整自主续修通过。"
+            "早期 Flash 草稿由真实模型修改、回编和设备点击；其 APK 由固定收尾恢复，不能称完整自主续修。"
+            "新增的发布版 EXE 试验让真实 Flash 根据设备截图自行编辑、回编、安装、点击并结束；"
+            "独立验收四步通过，但只覆盖自有纯 Java 样本与 Android 16 x86_64 模拟器。"
             "Sensor Readout 的第三方 APK 只在本机测试；模拟器证据见源码内的验证文档。"
             "Android 16 ARM64 真机和非开发者试用仍待补。\n\n"
             "本附件不是官网必填的申报书压缩包。官方 F01 DOCX 模板尚未取得，"
@@ -143,7 +164,7 @@ def build(output: Path) -> dict:
     files = {
         "评审说明.md": note.encode("utf-8"),
         "F01-当前源码.zip": source,
-        "遗留软件复活智能体-F01方案候选-v0.6.31.pdf": PDF.read_bytes(),
+        PDF.name: PDF.read_bytes(),
         "同版工作台页面演示.mp4": VIDEO.read_bytes(),
         "证据/P03-Agent-独立验收.json": AGENT_ACCEPTANCE.read_bytes(),
         "证据/P03-一次构建-独立验收.json": CONTROL_ACCEPTANCE.read_bytes(),
@@ -151,7 +172,10 @@ def build(output: Path) -> dict:
         "证据/EXE-两轮反馈协议桩-回执.json": FEEDBACK_STUB_RECEIPT.read_bytes(),
         "证据/Flash-反馈草稿工具轨迹.json": FLASH_DRAFT_TRACE.read_bytes(),
         "证据/Flash-草稿恢复独立验收.json": FLASH_RECOVERY_RECEIPT.read_bytes(),
+        "证据/EXE-真实Flash反馈-回执.json": FLASH_FINAL_RECEIPT.read_bytes(),
+        "证据/EXE-真实Flash反馈-轨迹.json": FLASH_FINAL_TRACE.read_bytes(),
         "示例/自有茶水计时器-Android16-x86_64.apk": FLASH_RECOVERED_APK.read_bytes(),
+        "示例/自有茶水计时器-Flash反馈自主候选.apk": FLASH_FINAL_APK.read_bytes(),
     }
     checksums = {name: digest(data) for name, data in files.items()}
     manifest = {"schema": 1, "role": "f01-technical-review-supplement-not-official-submission",

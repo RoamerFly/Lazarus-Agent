@@ -22,7 +22,7 @@ from reportlab.platypus import (HRFlowable, Image, PageBreak, Paragraph,
 
 ROOT = Path(__file__).resolve().parents[1]
 rl_config.invariant = 1
-OUT = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31.pdf"
+OUT = ROOT / "交付/2026-12-03-当前版候选/遗留软件复活智能体-F01方案候选-v0.6.31-flash-feedback.pdf"
 EXE = ROOT / "dist/Lazarus-Agent.exe"
 WINDOWS_ZIP = ROOT / "交付/2026-12-03-当前版候选/Lazarus-Agent-windows-x64-online-v0.6.31.zip"
 APK = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/Sensor-Readout-2.4-Android16-v0.6.31-工作台导出.apk"
@@ -51,10 +51,17 @@ P03_CONTROL_ACCEPTANCE = ROOT / "build/f01-p03-v0631-matched/one-build/acceptanc
 P03_CONTROL_APK = ROOT / "fixtures/verified/tea-timer-v0631-one-build-p03.apk"
 SENSOR_REPEAT = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-03-v0631-repeat-device-receipt.json"
 SENSOR_VISUAL = ROOT / "build/f01-p1c-static/fresh-emulator-2026-12-03-v0631-repeat-visual.json"
+FLASH_FINAL_DIR = ROOT / "build/f01-exe-feedback-flash-v0631-final"
+FLASH_FINAL_RECEIPT = FLASH_FINAL_DIR / "receipt.json"
+FLASH_FINAL_APK = FLASH_FINAL_DIR / "repaired-candidate.apk"
+FLASH_FINAL_TRACE = FLASH_FINAL_DIR / "storage/data/jobs/191632cb66174d83bde0de8922824321/feature-candidates/55b21f4f1855471983151d2c5e42664e/agent-trace.json"
 EXPECTED = {
     EXE: "968b3855183f13d6fb90c77d558bef52603a0de727dd92cd29fd9a3c129df456",
     WINDOWS_ZIP: "6ad7d661cc470ba58001fec0e4a4b6e6e85ba25e6e04e27ee120a6177ad274eb",
     APK: "66307c67b3c7ff9066a5ac1ec06a69e19fe82392b9f8ed0dd879c5f983f73a0a",
+    FLASH_FINAL_RECEIPT: "053479e1fa32abb9383b935aa43d38bf433963d9d30296b9616648e8cc0606c8",
+    FLASH_FINAL_APK: "5c83df7af0ef3db3ee7ea86b8891421be290a2898015dfb22fd19ba7fc3430ae",
+    FLASH_FINAL_TRACE: "bd30ac9ece55d8cd782a7bd6d5bca2724b7728ad094342417ca4f0870cde5f62",
 }
 TEAL = colors.HexColor("#076d69")
 INK = colors.HexColor("#18333b")
@@ -170,9 +177,27 @@ def checked_inputs():
             and sensor_visual["text"]["repaired_frame_2"]["legend_to_samplerate_gap_px"] == 52
             and sensor_visual["curve"]["changed_blue_pixels"] == 719):
         raise ValueError("Sensor Flash emulator repeat changed")
+    final = json.loads(FLASH_FINAL_RECEIPT.read_text(encoding="utf-8"))
+    final_trace = json.loads(FLASH_FINAL_TRACE.read_text(encoding="utf-8"))
+    final_tools = [row.get("tool") for row in final_trace["tools"] if row.get("ok") is True]
+    if not (final["exe_sha256"] == EXPECTED[EXE] and final["model"] == "deepseek-flash-second-round"
+            and final["real_model_calls"] == 9 and final["real_model_reported_tokens"] == 41196
+            and final["stub_error"] is None and final["first"]["acceptance_status"] == "incomplete"
+            and final["first_verified_download_rejected"] is True
+            and final["second"]["acceptance_status"] == "behavior-verified"
+            and final["second"]["candidate_sha256"] == EXPECTED[FLASH_FINAL_APK]
+            and final["second"]["source_sha256"] == final["first"]["candidate_sha256"]
+            and final["second"]["feedback_image_sha256"] == final["first"]["screenshot_sha256"]
+            and final_trace["source_sha256"] == final["first"]["candidate_sha256"]
+            and final_trace["outcome"]["outcome"] == "candidate"
+            and final_trace["model_calls"] == 9
+            and any(row.get("model") == "deepseek-flash" for row in final_trace["model_versions"])
+            and {"search_text", "read_text", "replace_text", "build_apk", "test_apk", "device_action", "finish"}.issubset(final_tools)
+            and final_tools.count("device_action") >= 2):
+        raise ValueError("Current EXE Flash feedback evidence changed")
     return {"ui": ui, "device": device, "repeat": repeat, "flash": flash,
             "portable": portable, "public": public, "video": video, "cohort": cohort,
-            "p03_agent": agent, "p03_control": control}
+            "p03_agent": agent, "p03_control": control, "flash_final": final}
 
 
 def build(output):
@@ -247,7 +272,7 @@ def build(output):
     section("适用边界", "签名变化可能影响原应用数据与升级；缺失目标 ABI 的原生库、停服后台、受保护逻辑及未知业务数据无法保证自动修复。用户需拥有修改权限，并在生产设备上审核备份、功能差异和回滚方案。模拟器的传感器画面不等于真机读数正确。")
     table(["可复核的能力", "现有证据", "尚待验证"], [
         ["离线兼容与桌面交付", "v0.6.31 EXE 的工作台流程及 API 36 模拟器安装、详情页。", "新 Windows 主机首次下载后的完整修复。"],
-        ["模型工具与反馈续修", "当前 Python 实现的 P03 真实 Flash 功能修改通过；历史 Flash 轨迹存在反馈后二次修改与行为通过。", "当前 EXE 原生窗口的模型对话、同条件多轮优势及 ARM64 真机续修。"],
+        ["模型工具与反馈续修", "同版 EXE 服务完成真实 Flash 截图反馈、改动、构建及独立四步验收；P03 当前 Python 对照另列。", "原生窗口人工操作、同条件多轮优势及 ARM64 真机续修。"],
     ], [CONTENT * .26, CONTENT * .39, CONTENT * .35])
     story.append(PageBreak())
 
@@ -270,12 +295,13 @@ def build(output):
 
     # Page 4: historic agent evidence, release, and official submission status.
     story.extend([p("模型证据与交付", title), p("按批次陈述结果，按文件哈希复核本版", subtitle)])
+    section("发布版 EXE 的真实 Flash 截图反馈续修", "自有计时器第一轮故意只改按钮，安装、启动通过而计次提示仍为英文；独立验收判为 incomplete。第二轮把实际设备截图和反馈交给 DeepSeek Flash，模型自行搜索、读取、替换提示、构建、安装并点击两次，最后结束任务。9 次模型响应、41,196 tokens；新候选经独立四步验收为 behavior-verified，来源哈希、截图哈希及下载哈希均匹配。通过的是 EXE 服务接口与 Android 16 x86_64 模拟器，尚未录制原生窗口人工对话。")
     section("当前源码真实模型对照（P03）", "按运行前冻结方案，以团队自制离线计时器和 API 36 模拟器检验未内置功能需求：点击开始计时后分别显示第 1、2 次状态。当前 v0.6.31 Python 实现调用 DeepSeek Flash；不是 EXE 原生窗口模型对话。")
     table(["组别", "模型用量", "独立设备结果"], [
         ["Agent", "10 次，43,291 tokens；1 次构建", "安装、启动和四步行为通过。"],
         ["同模型一次构建", "7 次，29,789 tokens；1 次构建", "安装、启动和四步行为通过。"],
     ], [CONTENT * .25, CONTENT * .37, CONTENT * .38])
-    section("历史反馈修复", "Sensor Readout 的真实 Flash 探索轮曾基于失败候选、截图和后续崩溃草稿自行编辑、构建、测试并发布 APK；本轮重新冷启动模拟器安装同一哈希包，详情页图例与采样率相距 52 像素、两帧图表变化 719 个蓝色像素，未见崩溃。它不是当前 P03 同条件对照的成绩，也不代表 ARM64 真机读数。历史 v0.6.15 冻结 P1B 主案例 2/3、同模型一次构建 6/6，未达联合门槛。")
+    section("历史真实应用与对照边界", "Sensor Readout 的 Flash 探索轮曾基于失败候选、截图和崩溃草稿编辑、构建并发布 APK；重新冷启动模拟器复测无崩溃，图例与采样率相距 52 像素、两帧图表变化 719 个蓝色像素。它与当前计时器的完整反馈试验是不同样本。历史 P1B 主案例 2/3、同模型一次构建 6/6，未达联合门槛；ARM64 真机读数待验。")
     table(["当前交付", "证据与状态"], [
         ["Windows 程序", "v0.6.31 EXE 自检通过；本机完整 env 核对 1261 个文件、Java、ADB、Apktool。公开试用 ZIP 随附 EXE、WebView2 和空 old_apk 等启动文件，Android 组件首次按需下载。"],
         ["隔离迁移", "公开 ZIP 在开发机独立目录解压，剔除开发 SDK/Java 路径后 EXE 自检与本地工作台服务启动通过；尚不是全新 Windows 主机验收。"],
@@ -314,10 +340,12 @@ def build(output):
                             DETAIL_SHOT, FEEDBACK_SHOT,
                             P03_AGENT_SUMMARY, P03_AGENT_ACCEPTANCE, P03_AGENT_TRACE,
                             P03_AGENT_APK, P03_CONTROL_SUMMARY, P03_CONTROL_ACCEPTANCE,
-                            P03_CONTROL_APK, SENSOR_REPEAT, SENSOR_VISUAL)}
+                            P03_CONTROL_APK, SENSOR_REPEAT, SENSOR_VISUAL,
+                            FLASH_FINAL_RECEIPT, FLASH_FINAL_APK, FLASH_FINAL_TRACE)}
     receipt = {"role": "F01 support proposal candidate; official DOCX still required",
                "pdf": str(output), "pdf_sha256": digest(output), "version": "0.6.31",
                "sources": sources, "model_called_in_current_python_implementation": True,
+               "model_called_via_current_exe_service": True,
                "model_called_via_current_exe_gui": False,
                "android16_arm64_phone_verified": False, "submitted": False}
     output.with_suffix(".json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
