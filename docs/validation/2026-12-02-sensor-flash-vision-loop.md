@@ -22,6 +22,23 @@
 
 经工作台 HTTP 下载后保存的本机可试包为 `artifacts/verified/Sensor-Readout-2.4-Flash工作台反馈修复-Android16模拟器.apk`，下载内容和文件 SHA-256 均与上述候选一致。在同一专用模拟器独立重新安装，并临时设为 1260×2800、480 dpi：进入 `ReadoutActivity`，崩溃缓冲区为空，截图 `build/f01-p1c-static/flash-published-detail-2.png` 可见分开的图例与采样率。两帧图表区域有 1,122 个像素变化，证明画面持续更新；模拟器的传感器数值可能恒定，不能据此推断 ARM64 真机的读数正确。设备回执 `build/f01-p1c-static/flash-published-device-receipt.json` 保留在本机忽略目录。
 
+### 独立截图判定
+
+使用仓库中的 `tools/evaluate_sensor_visual.py` 对同一 1260×2800 分辨率的首轮候选、规则对照及修复候选两帧截图复核。脚本只检查截图，不读取 APK 或模型轨迹；在底部 25% 画面用 RapidOCR 识别 `Samplerate` 与 X/Y/Z Axis 文本框，置信度门槛 0.55，要求图例底边与采样率顶边至少相隔 12 像素；另在图表区域比较蓝色轨迹像素，两帧至少变化 100 像素。该评测脚本是案例验收器，不参与产品的 APK 修复。
+
+本机运行结果：首轮候选未识别到底部三轴图例及采样率；规则对照四项可识别，但图例与采样率的纵向间隔为 **−63 像素**；Flash 修复候选四项可识别，纵向间隔为 **+53 像素**，两帧蓝色轨迹变化 **742 像素**。四个预设断言全部通过。把两帧替换成同一张时，变化数降为 0 且判失败；把修复图误作首轮图时，“首轮排版失败”断言也判失败。脚本使用 RapidOCR 1.2.3、OpenCV 4.10.0.84、NumPy 1.26.4。原始 JSON `build/f01-p1c-static/sensor-visual-evaluation.json` SHA-256 `b24c28adbf03567193d141827ecbcb773f588511507ff8644fc079fb2beb7538`，只保存在本机忽略目录；OCR 误读仍需人工查看原图。
+
+在已按 `requirements.txt` 安装依赖的 Python 环境中复跑：
+
+```powershell
+python tools/evaluate_sensor_visual.py `
+  --first-round build/f01-p1c-static/flash-first-candidate-feedback.png `
+  --rule-control build/f01-p1c-static/floor-emulator-large-detail.png `
+  --repaired-first build/f01-p1c-static/flash-published-detail-1.png `
+  --repaired-second build/f01-p1c-static/flash-published-detail-2.png `
+  --report build/f01-p1c-static/sensor-visual-evaluation.json
+```
+
 ## 尚未满足的范围
 
 - 这是基于已知模型草稿和补充提示的探索性闭环；冻结任务的同条件一次构建对照尚未完成，不能声称 Agent 相对基线的胜率提高。
