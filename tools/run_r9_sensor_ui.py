@@ -6,6 +6,7 @@ mouse acceptance.
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 
@@ -13,9 +14,9 @@ from playwright.sync_api import sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "build/f01-r9-sensor-ui"
+OUT = Path(os.environ.get("F01_R9_UI_OUT", ROOT / "build/f01-r9-sensor-ui"))
 OUT.mkdir(parents=True, exist_ok=True)
-BASE = "http://127.0.0.1:18894"
+BASE = "http://127.0.0.1:" + os.environ.get("F01_R9_UI_PORT", "18894")
 SOURCE = ROOT / "old_apk/Sensor-Readout-2.4.apk"
 
 
@@ -34,7 +35,14 @@ def snapshot(page, name):
 def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge", headless=True)
-        page = browser.new_page(viewport={"width": 1600, "height": 1000}, accept_downloads=True)
+        recording = os.environ.get("F01_R9_VIDEO") == "1"
+        page = browser.new_page(viewport={"width": 1600, "height": 1000}, accept_downloads=True,
+                                **({"record_video_dir": str(OUT / "video-raw"),
+                                    "record_video_size": {"width": 1600, "height": 1000}}
+                                   if recording else {}))
+        video = page.video
+        begun = time.monotonic()
+        milestones = {}
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         deadline = time.monotonic() + 60
@@ -42,6 +50,7 @@ def main():
             try:
                 page.goto(BASE, wait_until="domcontentloaded", timeout=4000)
                 page.locator("#file:not([disabled])").wait_for(timeout=4000)
+                page.wait_for_function("typeof config !== 'undefined' && config && config.targets && config.targets['36']", timeout=8000)
                 break
             except Exception:
                 if time.monotonic() > deadline:
@@ -56,6 +65,9 @@ def main():
         page.wait_for_function("job && job.assessment && job.package.label === 'Sensor Readout'", timeout=60000)
         imported = state(page)
         snapshot(page, "01-imported.png")
+        milestones["imported"] = round(time.monotonic() - begun, 2)
+        if recording:
+            page.wait_for_timeout(1500)
 
         page.locator('[data-act="original"]').click()
         page.wait_for_function("job && job.status === 'ready' && job.tests && job.tests.length >= 1", timeout=900000)
@@ -63,6 +75,9 @@ def main():
         assert "INSTALL_FAILED_DEPRECATED_SDK_VERSION" in original["tests"][0]["install"]["output"]
         assert page.locator("#runResult").get_attribute("data-tone") == "error"
         snapshot(page, "02-original-failed.png")
+        milestones["original_failed"] = round(time.monotonic() - begun, 2)
+        if recording:
+            page.wait_for_timeout(1500)
 
         page.locator('[data-act="repair"]').click()
         page.wait_for_function("job && job.status === 'ready' && job.export && job.tests && job.tests.length >= 2", timeout=900000)
@@ -71,6 +86,9 @@ def main():
         assert repaired["tests"][-1]["launch"]["exit"] == 0
         assert page.locator("#runResult").get_attribute("data-tone") == "success"
         snapshot(page, "03-repaired.png")
+        milestones["repair_passed"] = round(time.monotonic() - begun, 2)
+        if recording:
+            page.wait_for_timeout(1500)
 
         page.locator('[data-open-dialog="deliveryDialog"]').click()
         page.locator("#apk:visible").wait_for(timeout=15000)
@@ -80,8 +98,16 @@ def main():
         exported = OUT / "exported-ui.apk"
         downloaded.save_as(str(exported))
         snapshot(page, "04-delivery.png")
+        milestones["downloaded"] = round(time.monotonic() - begun, 2)
+        if recording:
+            page.wait_for_timeout(1500)
         assert digest(exported) == repaired["export"]["sha256"]
         assert not errors, errors
+        page.close()
+        if video:
+            recording_path = OUT / "same-exe-workbench.webm"
+            video.save_as(str(recording_path))
+        browser.close()
         receipt = {
             "exe_sha256": digest(ROOT / "dist/Lazarus-Agent.exe"),
             "input_sha256": digest(SOURCE),
@@ -92,11 +118,13 @@ def main():
             "candidate_launch_exit": repaired["tests"][-1]["launch"]["exit"],
             "export_sha256": digest(exported),
             "page_errors": errors,
+            "milestones_seconds": milestones,
             "screenshots": ["01-imported.png", "02-original-failed.png", "03-repaired.png", "04-delivery.png"],
         }
+        if video:
+            receipt["video_sha256"] = digest(recording_path)
         (OUT / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
         print(json.dumps(receipt, ensure_ascii=False), flush=True)
-        browser.close()
 
 
 if __name__ == "__main__":

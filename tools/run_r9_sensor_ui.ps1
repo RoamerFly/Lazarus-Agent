@@ -1,21 +1,23 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$out = Join-Path $root 'build\f01-r9-sensor-ui'
+$out = if ($env:F01_R9_UI_OUT) { $env:F01_R9_UI_OUT } else { Join-Path $root 'build\f01-r9-sensor-ui' }
 $storage = Join-Path $out 'storage-playwright'
+$port = if ($env:F01_R9_UI_PORT) { [int]$env:F01_R9_UI_PORT } else { 18894 }
 $exe = Join-Path $root 'dist\Lazarus-Agent.exe'
 $python = Join-Path $root 'build\build-venv\Scripts\python.exe'
 $adb = Join-Path $root 'dist\env\android-sdk\platform-tools\adb.exe'
 if (Test-Path -LiteralPath $storage) { throw 'Isolated storage exists; inspect the previous run first' }
-if (Get-NetTCPConnection -LocalPort 18894 -State Listen -ErrorAction SilentlyContinue) {
+if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
     throw 'The isolated port is already in use'
 }
 New-Item -ItemType Directory -Path $storage -Force | Out-Null
 $env:LAZARUS_STORAGE_ROOT = $storage
 $env:LAZARUS_MIGRATE_LEGACY = '0'
-$env:REVIVER_PORT = '18894'
+$env:REVIVER_PORT = [string]$port
 $env:REVIVER_MODEL_URL = ''
 $env:REVIVER_MODEL = ''
 $env:REVIVER_MODEL_KEY = ''
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $root 'build\playwright-browsers'
 $launcher = $null
 $childId = $null
 $runExit = -1
@@ -48,7 +50,7 @@ try {
             $forced = $true
         }
     }
-    $listener = Get-NetTCPConnection -LocalPort 18894 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($listener) {
         $ownerProcess = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
         if ($ownerProcess -and $ownerProcess.Name -eq 'Lazarus-Agent.exe' -and
@@ -67,7 +69,7 @@ try {
         run_exit = $runExit
         native_child_pid = $childId
         forced_stop = $forced
-        listener_cleared = @(Get-NetTCPConnection -LocalPort 18894 -State Listen -ErrorAction SilentlyContinue).Count -eq 0
+        listener_cleared = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count -eq 0
         child_cleared = -not ($childId -and (Get-Process -Id $childId -ErrorAction SilentlyContinue))
     }
     $cleanup | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'cleanup.json') -Encoding UTF8

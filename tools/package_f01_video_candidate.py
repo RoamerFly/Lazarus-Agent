@@ -1,0 +1,53 @@
+"""Package the short current-version demonstration as optional F01 video material."""
+from argparse import ArgumentParser
+import hashlib
+import json
+from pathlib import Path
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_VIDEO = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/界面操作-精剪.mp4"
+DEFAULT_OUTPUT = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-其他材料视频候选.zip"
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def package(video, output):
+    if video.suffix.lower() != ".mp4" or not video.is_file():
+        raise ValueError("Expected an existing MP4 video")
+    if video.stat().st_size > 100 * 1024 * 1024:
+        raise ValueError("Optional video candidate exceeds the conservative 100 MB limit")
+    with video.open("rb") as stream:
+        header = stream.read(12)
+    if header[4:8] != b"ftyp":
+        raise ValueError("Video is not an MP4 file")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.write(video, arcname="重邮GGBond-F01-工作台演示.mp4")
+    with zipfile.ZipFile(output) as archive:
+        if archive.testzip() is not None or archive.namelist() != ["重邮GGBond-F01-工作台演示.mp4"]:
+            raise ValueError("Optional video ZIP did not verify")
+        if hashlib.sha256(archive.read(archive.namelist()[0])).hexdigest() != digest(video):
+            raise ValueError("Optional video ZIP changed the video bytes")
+    manifest = {"role": "optional-other-materials-candidate; not submitted",
+                "video_sha256": digest(video), "zip_sha256": digest(output),
+                "zip_size_bytes": output.stat().st_size,
+                "video_source": str(video), "video_archive_name": "重邮GGBond-F01-工作台演示.mp4"}
+    output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+                                          encoding="utf-8")
+    print(json.dumps(manifest, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    cli = ArgumentParser(description=__doc__)
+    cli.add_argument("--video", type=Path, default=DEFAULT_VIDEO)
+    cli.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = cli.parse_args()
+    package(args.video, args.output)
