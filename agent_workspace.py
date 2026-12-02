@@ -141,15 +141,31 @@ class Workspace:
         _, text = self._text(path)
         methods = []
         current = None
+        invoked = set()
         for number, line in enumerate(text.splitlines(), 1):
             if line.startswith(".method "):
                 if current is not None:
                     raise ValueError("smali 方法边界无效")
                 current = {"signature": line.split()[-1], "start_line": number}
+                invoked = set()
             elif line.startswith(".end method") and current is not None:
                 current["end_line"] = number
+                if len(invoked) > len(current.get("calls", [])):
+                    current["calls_truncated"] = True
                 methods.append(current)
                 current = None
+            elif current is not None:
+                # A short call outline helps locate behavior in large classes.
+                # It is navigation evidence; read_method still provides the code
+                # and file hash required before any edit.
+                call = re.search(r"\binvoke-[^\s]+\s+\{[^}]*\},\s+L([^;]+);->([^\s(]+)", line)
+                if call:
+                    owner = call[1].rsplit("/", 1)[-1]
+                    symbol = f"{owner}.{call[2]}"[:90]
+                    if symbol not in invoked:
+                        invoked.add(symbol)
+                        if len(current.get("calls", [])) < 6:
+                            current.setdefault("calls", []).append(symbol)
         if current is not None:
             raise ValueError("smali 方法边界无效")
         return {"path": path, "total": len(methods), "methods": methods[offset:offset+80],

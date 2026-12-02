@@ -90,6 +90,27 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ws.search_text("samplerate", path="private")
 
+    def test_method_outline_surfaces_bounded_calls_for_navigation(self):
+        path = "smali/example/Screen.smali"
+        self.ws.create_text_file(path, ".method public onTick()V\n"
+                                 "    invoke-direct {p0}, Lexample/Screen;->configure()V\n"
+                                 "    invoke-virtual {p0}, Landroid/app/Activity;->setContentView()V\n"
+                                 "    invoke-virtual {p0}, Landroid/app/Activity;->setContentView()V\n"
+                                 "    return-void\n.end method\n"
+                                 ".method public manyCalls()V\n" +
+                                 "".join(f"    invoke-virtual {{p0}}, Lexample/Screen;->step{n}()V\n"
+                                         for n in range(7)) +
+                                 "    return-void\n.end method\n")
+        methods = self.ws.list_methods(path)["methods"]
+        method = methods[0]
+        self.assertEqual(method["calls"], ["Screen.configure", "Activity.setContentView"])
+        self.assertNotIn("calls_truncated", method)
+        self.assertNotIn("content", method)
+        self.assertEqual(len(methods[1]["calls"]), 6)
+        self.assertTrue(methods[1]["calls_truncated"])
+        self.assertIn("调用名摘要", next(row["function"]["description"] for row in tool_definitions(False)
+                                      if row["function"]["name"] == "list_methods"))
+
     def test_crash_stack_frame_locates_method_and_allows_immediate_edit(self):
         path = "smali_classes2/de/onyxbits/sensorreadout/ReadoutActivity.smali"
         self.ws.create_text_file(path, ".class public Lde/onyxbits/sensorreadout/ReadoutActivity;\n"

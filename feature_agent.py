@@ -44,7 +44,7 @@ def tool_definitions(device_available, web_available=False, vision_available=Fal
         _tool("read_text", "读取代码或资源及 SHA-256，可分段读取",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
                "line_count": {"type":"integer","minimum":1,"maximum":180}}, ["path"]),
-        _tool("list_methods", "列出一个 smali 类的方法签名和行号；先选方法，再用 read_method 读取完整方法；每页 80 个",
+        _tool("list_methods", "列出一个 smali 类的方法签名、行号和最多 6 个调用名摘要；调用摘要仅供定位，修改前用 read_method 读取完整方法；每页 80 个",
               {"path": STRING, "offset": INTEGER}, ["path"]),
         _tool("read_method", "按方法名或完整签名读取一个 smali 方法及文件哈希",
               {"path": STRING, "method": STRING}),
