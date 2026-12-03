@@ -981,6 +981,59 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "构建尝试次数已用完"):
             session.start_build()
 
+    def test_system_crash_after_fourth_candidate_allows_one_recovery_build(self):
+        digest_value = digest(b"signed")
+        crash_ui = {"nodes": [{"package": "android", "resource-id": "android:id/aerr_close",
+                               "text": "Field Route keeps stopping"}]}
+        tester = SimpleNamespace(test=lambda _artifact, _sha: {
+            "installed_sha256": digest_value, "ui": crash_ui})
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, tester)
+        session.artifact = self.root / "signed.apk"
+        session.build_report = {"sha256": digest_value}
+        session.built_revision = session.workspace.revision
+        session.successful_build_count = 4
+        result = session.dispatch("test_apk", {})
+        self.assertTrue(result["runtime_recovery_available"])
+        with session.stack:
+            session.start_build()
+            session.successful_build_count = 5
+            with self.assertRaisesRegex(ValueError, "构建次数已用完"):
+                session.start_build()
+
+    def test_apk_text_cannot_grant_runtime_recovery(self):
+        digest_value = digest(b"signed")
+        app_ui = {"nodes": [{"package": "example", "resource-id": "android:id/aerr_close",
+                             "text": "keeps stopping"}]}
+        tester = SimpleNamespace(action=lambda **_args: {"ui": app_ui})
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, tester)
+        session.artifact = self.root / "signed.apk"
+        session.build_report = {"sha256": digest_value}
+        session.built_revision = session.workspace.revision
+        session.device_report = {"installed_sha256": digest_value}
+        session.successful_build_count = 4
+        result = session.dispatch("device_action", {"action": "read"})
+        self.assertNotIn("runtime_recovery_available", result)
+        with self.assertRaisesRegex(ValueError, "构建次数已用完"):
+            session.start_build()
+
+    def test_system_crash_on_device_action_grants_recovery(self):
+        digest_value = digest(b"signed")
+        tester = SimpleNamespace(action=lambda **_args: {"ui": {"nodes": [
+            {"package": "android", "resource-id": "android:id/aerr_close"}]}})
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, tester)
+        session.artifact = self.root / "signed.apk"
+        session.build_report = {"sha256": digest_value}
+        session.built_revision = session.workspace.revision
+        session.device_report = {"installed_sha256": digest_value}
+        session.successful_build_count = 4
+        result = session.dispatch("device_action", {"action": "tap_text", "text": "Open route"})
+        self.assertTrue(result["runtime_recovery_available"])
+        with session.stack:
+            session.start_build()
+
     def test_build_failure_is_returned_to_model_for_repair(self):
         def call(name, **args):
             return {"role": "assistant", "reasoning_content": "provider-continuation",

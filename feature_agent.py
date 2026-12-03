@@ -20,6 +20,7 @@ from reviver import INSTALL_FLOOR, repair
 MAX_ROUNDS = 40
 MAX_CALLS = 72
 MAX_BUILDS = 4
+MAX_RUNTIME_RECOVERY_BUILDS = 1
 MAX_BUILD_ATTEMPTS = 10
 MAX_MODEL_TOKENS = 250_000
 MAX_FOCUSED_MODEL_TOKENS = 60_000
@@ -34,6 +35,18 @@ def _model_token_limit():
     if not raw.isdecimal() or not 10_000 <= int(raw) <= MAX_MODEL_TOKENS:
         raise ModelToolError("模型 token 上限须在 10000 与默认上限之间")
     return int(raw)
+
+
+def _system_crash_dialog(ui):
+    """Recognize Android's app-error dialog, not text drawn by the APK."""
+    if not isinstance(ui, dict):
+        return False
+    nodes = ui.get("nodes")
+    if not isinstance(nodes, list):
+        return False
+    return any(isinstance(node, dict) and node.get("package") == "android"
+               and str(node.get("resource-id", "")).startswith("android:id/aerr_")
+               for node in nodes)
 
 
 def _tool(name, description, properties, required=None):
@@ -111,9 +124,10 @@ replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显
 先说明简短的分析计划。每次调用工具后检查真实结果，错误要读取原因并修正后继续。
 多个互不依赖的只读查询可在同一响应中并列调用，拿到结果后统一判断；编辑前仍需核对真实文件哈希和代码。
 新增和修改 smali 时检查寄存器、签名、生命周期和分支。资源修改要检查不同配置下的覆盖。
-构建工具会处理目标系统安装门槛，最多交付四个成功签名候选；编译失败的重试仍受总尝试次数限制。只有目标行为需要时才修改目标 SDK。首次启动的系统提示不属于应用功能故障。
+构建工具会处理目标系统安装门槛，最多交付四个成功签名候选；若第四个候选在设备操作中出现 Android 系统崩溃对话框，可再构建一个补救候选。编译失败的重试仍受总尝试次数限制。只有目标行为需要时才修改目标 SDK。首次启动的系统提示不属于应用功能故障。
 目标操作验证通过后结束本轮，避免无关改动。如果实验失败，可还原为已成功构建的文件内容；哈希完全一致时可使用已有候选。
 有设备工具时应测试最新候选，基于界面执行与需求有关的操作。安装启动成功只能证明安装启动。
+若设备操作返回 runtime_recovery_available，先读取该应用运行证据并修复导致崩溃的代码，再使用最后一次补救构建；不要把机会用于无关修改。
 画布、图表、图片和系统弹窗若不在界面树中，应按需调用 capture_screen 查看当前设备画面；截图仍需结合运行日志与用户需求判断。
 没有工具能完成、缺少服务/原生库/重要信息或达到限额时，说明已查证的阻碍，finish blocked/needs_input。
 用户也可能只问问题或描述上一轮问题，结合历史分析并回答。无需生成 APK 时 finish analysis。
@@ -137,6 +151,7 @@ class Session:
         self.facts, self.progress, self.tester = facts, progress, tester
         self.build_count = 0
         self.successful_build_count = 0
+        self.runtime_failure_build_count = None
         self.built_revision = None
         self.successful_builds = {}
         self.artifact = None
@@ -206,12 +221,22 @@ class Session:
         if name == "test_apk" and not args and self.tester:
             self.require_current_build()
             self.device_report = self.tester.test(self.artifact, self.build_report["sha256"])
+            if (self.device_report.get("installed_sha256") == self.build_report["sha256"]
+                    and _system_crash_dialog(self.device_report.get("ui"))):
+                self.runtime_failure_build_count = self.successful_build_count
+                self.device_report["runtime_recovery_available"] = (
+                    self.successful_build_count == MAX_BUILDS)
             return self.device_report
         if name == "device_action" and self.tester:
             self.require_current_build()
             if (self.device_report or {}).get("installed_sha256") != self.build_report["sha256"]:
                 raise ValueError("请先成功安装最新候选")
-            return self.tester.action(**args)
+            result = self.tester.action(**args)
+            if _system_crash_dialog(result.get("ui")):
+                self.runtime_failure_build_count = self.successful_build_count
+                result["runtime_recovery_available"] = (
+                    self.successful_build_count == MAX_BUILDS)
+            return result
         if name == "capture_screen" and not args and self.tester and self.vision_enabled:
             self.require_current_build()
             if (self.device_report or {}).get("installed_sha256") != self.build_report["sha256"]:
@@ -234,7 +259,9 @@ class Session:
         raise ValueError("未知工具或参数格式无效")
 
     def start_build(self):
-        if self.successful_build_count >= MAX_BUILDS:
+        recovery = (self.runtime_failure_build_count == MAX_BUILDS)
+        limit = MAX_BUILDS + (MAX_RUNTIME_RECOVERY_BUILDS if recovery else 0)
+        if self.successful_build_count >= limit:
             raise ValueError("本轮构建次数已用完，请说明具体阻碍")
         if self.build_count >= MAX_BUILD_ATTEMPTS:
             raise ValueError("本轮构建尝试次数已用完，请说明具体阻碍")
