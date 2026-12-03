@@ -46,6 +46,24 @@ class DesktopPortTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "系统保留或访问被拒"):
                 bind_service(60847, explicit=True, existing_app=lambda _: False)
 
+    def test_default_reserved_port_uses_an_available_port(self):
+        class Denied:
+            def bind(self, _address):
+                raise OSError(10013, "access denied")
+
+            def close(self):
+                pass
+
+        with patch("desktop_ports._new_socket", side_effect=[Denied(), socket.socket()]):
+            socket_for_app, actual, owns = bind_service(
+                60847, explicit=False, existing_app=lambda _: False)
+        try:
+            self.assertTrue(owns)
+            self.assertNotEqual(actual, 60847)
+            self.assertEqual(socket_for_app.getsockname(), ("127.0.0.1", actual))
+        finally:
+            socket_for_app.close()
+
 
 if __name__ == "__main__":
     unittest.main()
