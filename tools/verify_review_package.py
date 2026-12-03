@@ -10,6 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_acceptance import verified_for
 
 
+def stream_sha256(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
 def verify(path):
     with ZipFile(path) as archive:
         names = archive.namelist()
@@ -29,7 +36,7 @@ def verify(path):
             raise ValueError("文件与校验清单不完全对应")
         for name, expected in checksums.items():
             with archive.open(name) as stream:
-                if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                if stream_sha256(stream) != expected:
                     raise ValueError("文件哈希不一致：" + name)
         samples = []
         for name in names:
