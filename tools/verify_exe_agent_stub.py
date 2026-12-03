@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import threading
@@ -136,14 +137,20 @@ def stop_owned_emulator():
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=OUT)
-    out = parser.parse_args().out.resolve()
+    parser.add_argument("--exe-sha256", default=EXE_SHA256,
+                        help="Expected packaged EXE digest; defaults to the original frozen run")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    expected_exe_sha256 = args.exe_sha256.lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_exe_sha256):
+        raise ValueError("--exe-sha256 must be a 64-character SHA-256 digest")
     if not out.is_relative_to((ROOT / "build").resolve()):
         raise ValueError("Raw smoke data must stay in the ignored build directory")
     if out.exists():
         raise FileExistsError("Smoke result already exists: " + str(out))
     if not EXE.is_file() or not SOURCE.is_file():
         raise FileNotFoundError("EXE or self-owned fixture missing")
-    if sha(EXE) != EXE_SHA256 or sha(SOURCE) != SOURCE_SHA256:
+    if sha(EXE) != expected_exe_sha256 or sha(SOURCE) != SOURCE_SHA256:
         raise ValueError("Frozen EXE or self-owned fixture changed")
     if subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15).stdout.strip() != b"List of devices attached":
         raise RuntimeError("Start with no connected device so cleanup can be attributed to this test")
