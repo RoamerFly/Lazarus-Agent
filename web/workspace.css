@@ -81,7 +81,7 @@ dialog::-webkit-scrollbar, .modal-content::-webkit-scrollbar, .messages::-webkit
 .modal-footer .buttons { margin:0; }
 .modal-header .row { flex-wrap:wrap; justify-content:flex-end; }
 
-.run-result { flex-shrink:0; display:grid; gap:3px; padding:12px 16px; border:1px solid #bccfd3; border-left-width:5px; border-radius:12px; background:#edf3f5; color:#304c57; overflow-wrap:anywhere; }
+.run-result { flex-shrink:0; display:grid; gap:3px; padding:12px 16px; border:2px solid #bccfd3; border-radius:12px; background:#edf3f5; color:#304c57; overflow-wrap:anywhere; }
 .run-result strong { font-size:18px; line-height:1.35; }
 .run-result span { font-size:13px; line-height:1.5; }
 #runDevice { width:160px; min-width:110px; max-width:100%; font-size:13px; }
@@ -108,7 +108,8 @@ dialog::-webkit-scrollbar, .modal-content::-webkit-scrollbar, .messages::-webkit
 body.apk-dragging::after { content:"松开以导入 APK"; position:fixed; inset:12px; z-index:1000; display:grid; place-items:center; pointer-events:none; border:3px dashed #08766a; border-radius:22px; background:#ecfff4ed; color:#075a50; font-size:clamp(24px,4vw,42px); font-weight:700; }
 /* Dialog sizes follow the task and content, including empty states. */
 dialog { width:min(680px,calc(100vw - 32px)); max-height:calc(100dvh - 48px); }
-.workspace-modal { width:min(720px,calc(100vw - 32px)); height:auto; min-height:min(360px,calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
+.workspace-modal { width:min(720px,calc(100vw - 32px)); height:fit-content; min-height:min(360px,calc(100dvh - 48px)); max-height:calc(100dvh - 48px); }
+#deliveryDialog { min-height:0; }
 #historyDialog { width:min(600px,calc(100vw - 32px)); min-height:min(300px,calc(100dvh - 48px)); }
 #jobList.empty-state { display:grid; place-items:center; min-height:160px; padding:24px; border:1px dashed #c7ded9; border-radius:14px; background:#f5faf8; color:#53716b; }
 #jobList button { overflow-wrap:anywhere; white-space:normal; }
