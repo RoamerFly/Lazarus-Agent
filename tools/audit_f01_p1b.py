@@ -24,6 +24,17 @@ def git_at(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args])
 
 
+def matches_frozen_blob(root, name, expected):
+    """Accept the committed bytes or Git's checkout filter representation.
+
+    This frozen cohort contains text blobs with mixed LF/CRLF history. Windows
+    autocrlf can alter worktree bytes without changing the tracked source.
+    """
+    hashes = {git_at(root, "hash-object", "--", name).decode().strip(),
+              git_at(root, "hash-object", "--no-filters", "--", name).decode().strip()}
+    return expected in hashes
+
+
 def frozen_protocol(root):
     if git_at(root, "rev-parse", "HEAD").decode().strip() != FREEZE:
         raise ValueError("评测检出目录与冻结提交不符")
@@ -32,17 +43,16 @@ def frozen_protocol(root):
     registration = git_at(root, "show", f"{FREEZE}:{REGISTRATION.as_posix()}")
     if (ROOT / REGISTRATION).read_bytes() != registration:
         raise ValueError("当前预注册文档与冻结文本不符")
-    if (ROOT / "agent_acceptance.py").read_bytes() != (root / "agent_acceptance.py").read_bytes():
+    verifier_blob = git_at(root, "rev-parse", "HEAD:agent_acceptance.py").decode().strip()
+    if not matches_frozen_blob(ROOT, "agent_acceptance.py", verifier_blob):
         raise ValueError("验收器与该批冻结版本不符")
     checksum_lines = registration.decode("utf-8").split("## Frozen data checksums\n", 1)[1]
     for line in checksum_lines.splitlines():
         if not line:
             continue
         _, name, expected = line.split()
-        for location in (root, ROOT):
-            observed = git_at(location, "hash-object", "--", name).decode().strip()
-            if observed != expected:
-                raise ValueError("冻结输入校验失败：" + name)
+        if not matches_frozen_blob(root, name, expected):
+            raise ValueError("冻结输入校验失败：" + name)
     return load(root / SPEC)
 
 

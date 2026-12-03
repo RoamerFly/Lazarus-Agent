@@ -44,6 +44,21 @@ class UpdatesRouterTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["developer"], "RoamerFly")
         self.assertEqual(response.json()["version"], APP_VERSION)
+        self.assertEqual(response.json()["publication_status"], "local-validation")
+
+    def test_local_validation_check_uses_no_release_request(self):
+        client = TestClient(workbench.app, base_url="http://127.0.0.1:8767")
+        token = client.get("/api/config").json()["token"]
+        headers = {"x-reviver-token": token}
+        updates_router._cached.clear()
+        with patch("updates_router.check_for_update", side_effect=AssertionError("network access")):
+            response = client.post("/api/updates/check?startup=true", headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.json()["available"])
+            self.assertEqual(response.json()["publication_status"], "local-validation")
+            download = client.post("/api/updates/download", headers=headers)
+            self.assertEqual(download.status_code, 409)
+            self.assertIn("暂无发布包", download.json()["detail"])
 
     def test_post_update_flow_requires_token_and_works_with_loopback_middleware(self):
         client = TestClient(workbench.app, base_url="http://127.0.0.1:8767")
@@ -58,7 +73,9 @@ class UpdatesRouterTests(unittest.TestCase):
                 artifact.write_bytes(content)
                 return artifact
             updates_router._cached.clear(); updates_router._downloads.clear()
-            with patch("updates_router.check_for_update", return_value=manifest), patch("updates_router.download_asset", side_effect=fake_download):
+            with patch.object(updates_router, "LOCAL_VALIDATION_STAGE", False), \
+                 patch("updates_router.check_for_update", return_value=manifest), \
+                 patch("updates_router.download_asset", side_effect=fake_download):
                 self.assertEqual(client.post("/api/updates/check").status_code, 403)
                 checked = client.post("/api/updates/check", headers={"x-reviver-token": token})
                 self.assertEqual(checked.status_code, 200)
@@ -85,7 +102,11 @@ class UpdatesRouterTests(unittest.TestCase):
             class Paths: temp = root / "temp"
             updates_router._cached.clear()
             updates_router._cached.update(manifest=manifest, artifact=artifact, kind="windows-x64-portable-exe")
-            with patch.object(updates_router.sys, "frozen", True, create=True), patch.object(updates_router.sys, "executable", str(target)), patch("updates_router.configure_environment", return_value=Paths()), patch("updates_router.subprocess.Popen") as launched:
+            with patch.object(updates_router, "LOCAL_VALIDATION_STAGE", False), \
+                 patch.object(updates_router.sys, "frozen", True, create=True), \
+                 patch.object(updates_router.sys, "executable", str(target)), \
+                 patch("updates_router.configure_environment", return_value=Paths()), \
+                 patch("updates_router.subprocess.Popen") as launched:
                 result = updates_router.install()
             self.assertTrue(result["close_app"])
             command = launched.call_args.args[0]

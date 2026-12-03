@@ -27,6 +27,9 @@ from updater import (
 
 
 router = APIRouter(prefix="/api/updates", tags=["updates"])
+# Public desktop releases are paused while the competition build is verified
+# locally. Keep the signed update machinery for a later publication stage.
+LOCAL_VALIDATION_STAGE = True
 _cached: dict[str, object] = {}
 _downloads: dict[str, "DownloadJob"] = {}
 _downloads_lock = threading.Lock()
@@ -99,6 +102,8 @@ def _serialize(manifest, *, startup: bool = False) -> dict[str, object]:
 
 
 def _require_manifest():
+    if LOCAL_VALIDATION_STAGE:
+        raise HTTPException(status_code=409, detail="本地验证阶段暂无发布包。")
     manifest = _cached.get("manifest")
     if manifest is None:
         try:
@@ -115,11 +120,15 @@ def _require_manifest():
 def about() -> dict[str, str]:
     return {"name": APP_NAME, "version": APP_VERSION, "developer": DEVELOPER_NAME, "developer_url": DEVELOPER_URL,
             "repository_url": REPOSITORY_URL, "issues_url": ISSUES_URL,
+            "publication_status": "local-validation" if LOCAL_VALIDATION_STAGE else "published",
             "platform": "Windows" if os.name == "nt" else "unsupported"}
 
 
 @router.post("/check")
 def check(startup: bool = False) -> dict[str, object]:
+    if LOCAL_VALIDATION_STAGE:
+        _cached.clear()
+        return {**_serialize(None, startup=startup), "publication_status": "local-validation"}
     try:
         manifest = _bounded_check_for_update()
     except UpdateError as error:
@@ -208,6 +217,8 @@ def _completed_artifact() -> tuple[object, str, Path]:
 
 @router.post("/install")
 def install() -> dict[str, object]:
+    if LOCAL_VALIDATION_STAGE:
+        raise HTTPException(status_code=409, detail="本地验证阶段暂无发布包。")
     manifest, kind, artifact = _completed_artifact()
     if not getattr(sys, "frozen", False):
         raise HTTPException(status_code=409, detail="开发态不支持覆盖当前 Python 启动器。")
