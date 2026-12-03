@@ -349,7 +349,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         draft_id = body.get("resume_draft_id") or (state.get("last_feature_draft") if body.get("reuse_feedback") else None)
         draft_trace = (folder / "feature-candidates" / draft_id / "agent-trace.json"
                        if isinstance(draft_id, str) and re.fullmatch(r"[a-f0-9]{32}", draft_id) else None)
-        if draft_trace is not None and not draft_trace.is_file():
+        if draft_trace is not None and not resumable_trace(draft_trace, expected_hash):
             draft_trace = None
         failure_text = None
         try:
@@ -541,6 +541,27 @@ def chat_message(job: str, body: dict):
             if isinstance(latest, str) and re.fullmatch("[a-f0-9]{32}", latest) and candidate:
                 source = folder / "feature-candidates" / latest / "candidate.apk"
                 expected_hash = candidate["sha256"]
+                if (body.get("reuse_feedback") is True and candidate.get("draft") is True and
+                        state.get("last_feature_draft") == latest):
+                    base_hash = candidate.get("source_sha256")
+                    if base_hash == state["package"]["sha256"]:
+                        source = folder / "original.apk"
+                    else:
+                        prior_version = next((v for v in state.get("versions", [])
+                                              if v.get("sha256") == base_hash), None)
+                        prior_candidate = next(((key, row) for key, row in
+                                                state.get("feature_candidates", {}).items()
+                                                if key != latest and re.fullmatch("[a-f0-9]{32}", key) and
+                                                row.get("sha256") == base_hash), None)
+                        if prior_version is not None:
+                            source = folder / "versions" / f"{prior_version['number']}.apk"
+                        elif prior_candidate is not None:
+                            source = folder / "feature-candidates" / prior_candidate[0] / "candidate.apk"
+                        else:
+                            raise HTTPException(409, "草稿的基础 APK 已不存在，无法安全继续修复")
+                    if not source.is_file():
+                        raise HTTPException(409, "草稿的基础 APK 文件缺失，无法安全继续修复")
+                    expected_hash = base_hash
         run_id = uuid.uuid4().hex
         from repair_history import attachment
         image_name = attachment(folder, body.get("attachment"))

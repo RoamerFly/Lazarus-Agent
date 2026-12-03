@@ -25,7 +25,10 @@ class RuntimeFeedbackTests(unittest.TestCase):
             folder = Path(temporary) / job
             folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
             trace = folder / "feature-candidates" / draft / "agent-trace.json"
-            trace.parent.mkdir(parents=True); trace.write_text("{}", encoding="utf-8")
+            trace.parent.mkdir(parents=True)
+            trace.write_text(json.dumps({"source_sha256": "hash", "tools": [
+                {"tool": "read_text", "ok": True, "arguments": {"path": "smali/example/Screen.smali"}}
+            ]}), encoding="utf-8")
             workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
                                    "package": {"package": "sample.app", "sha256": "hash"},
                                    "last_feature_draft": draft})
@@ -134,7 +137,10 @@ class RuntimeFeedbackTests(unittest.TestCase):
             folder = Path(temporary) / job
             folder.mkdir(); (folder / "original.apk").write_bytes(b"original")
             trace = folder / "feature-candidates" / draft / "agent-trace.json"
-            trace.parent.mkdir(parents=True); trace.write_text("{}", encoding="utf-8")
+            trace.parent.mkdir(parents=True)
+            trace.write_text(json.dumps({"source_sha256": "hash", "tools": [
+                {"tool": "read_text", "ok": True, "arguments": {"path": "smali/example/Screen.smali"}}
+            ]}), encoding="utf-8")
             workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
                                    "messages": [{"role": "user", "text": "原始需求"},
                                                 {"role": "assistant", "text": "大量旧诊断" * 100,
@@ -256,7 +262,10 @@ class RuntimeFeedbackTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         import workbench
 
-        def agent(_source, output, _tools, _api, expected_hash, _request, _config, _progress, **_kwargs):
+        calls = []
+
+        def agent(source, output, _tools, _api, expected_hash, _request, _config, _progress, **kwargs):
+            calls.append((source, expected_hash, kwargs.get("resume_trace")))
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(b"signed-draft")
             (output.parent / "agent-trace.json").write_text(json.dumps({
@@ -266,7 +275,7 @@ class RuntimeFeedbackTests(unittest.TestCase):
                            "result": {"content": "method"}}],
             }), encoding="utf-8")
             return {"outcome": "needs_input", "draft": True, "summary": "南线已试，北线待核查",
-                    "sha256": "draft-hash", "api": 36}
+                    "sha256": "draft-hash", "source_sha256": expected_hash, "api": 36}
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
                 patch("model_settings.get_config", return_value=CONFIG), \
@@ -297,3 +306,54 @@ class RuntimeFeedbackTests(unittest.TestCase):
             self.assertEqual(state["messages"][-1]["tone"], "warning")
             self.assertIn("签名草稿 APK", state["messages"][-1]["text"])
             self.assertEqual(client.get(route + "/feature-candidates/" + draft).content, b"signed-draft")
+            self.assertEqual(client.post(route + "/message", json={"kind": "issue",
+                "text": "继续核查北线", "use_configured_model": True, "reuse_feedback": True},
+                headers={"x-reviver-token": workbench.TOKEN}).status_code, 200)
+            for _ in range(100):
+                if client.get(route).json()["status"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(calls[1], (folder / "original.apk", "hash",
+                folder / "feature-candidates" / draft / "agent-trace.json"))
+
+    def test_signed_draft_based_on_prior_candidate_resumes_from_that_candidate(self):
+        from fastapi.testclient import TestClient
+        import workbench
+
+        calls = []
+
+        def agent(source, _output, _tools, _api, expected_hash, _request, _config, _progress, **kwargs):
+            calls.append((source, expected_hash, kwargs.get("resume_trace")))
+            return {"outcome": "analysis", "summary": "继续分析"}
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), patch.object(workbench, "ready", return_value=False):
+            job, previous, draft = "f" * 32, "a" * 32, "b" * 32
+            folder = Path(temporary) / job
+            folder.mkdir()
+            (folder / "original.apk").write_bytes(b"original")
+            prior_apk = folder / "feature-candidates" / previous / "candidate.apk"
+            prior_apk.parent.mkdir(parents=True)
+            prior_apk.write_bytes(b"prior-candidate")
+            draft_trace = folder / "feature-candidates" / draft / "agent-trace.json"
+            draft_trace.parent.mkdir(parents=True)
+            draft_trace.write_text(json.dumps({"source_sha256": "prior-hash", "tools": [
+                {"tool": "read_text", "ok": True, "arguments": {"path": "smali/example/Screen.smali"}}
+            ]}), encoding="utf-8")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [], "tests": [],
+                                    "package": {"package": "sample.app", "sha256": "original-hash"},
+                                    "feature_candidates": {previous: {"sha256": "prior-hash"},
+                                                           draft: {"sha256": "draft-hash", "draft": True,
+                                                                   "source_sha256": "prior-hash"}},
+                                    "latest_feature_candidate": draft, "last_feature_draft": draft})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            route = "/api/jobs/" + job
+            self.assertEqual(client.post(route + "/message", json={"kind": "issue",
+                "text": "继续修复", "use_configured_model": True, "reuse_feedback": True},
+                headers={"x-reviver-token": workbench.TOKEN}).status_code, 200)
+            for _ in range(100):
+                if client.get(route).json()["status"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(calls, [(prior_apk, "prior-hash", draft_trace)])
