@@ -14,4 +14,4 @@
 
 本轮构建验收未发起真实模型调用，也没有把 v0.6.39 的模型和 Sensor Readout 模拟器结果重写为 v0.6.40 同版结果。随后已用同一 EXE 完成[本版 Sensor Readout 离线 APK 闭环和自有样本协议桩](2026-12-03-v0640-sensor-and-stub.md)。ARM64 真机、真实模型同版复测、赛事申报书、独立用户试用和平台提交回执仍未完成。
 
-源码提交 `2aa40e52c703a02311ed233441f027b84499992c` 已推送，随后发布 [v0.6.40 RC1](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.40-rc1)。认证 GitHub API 回读确认标签目标、非草稿状态和 ZIP 资产摘要 `sha256:e426f29b0beb3c7a5357749fb46d9c1d15b0adaa9896135c3ba8b584e3564c2f`。本轮没有从公网完整重下载 638 MB ZIP。
+源码提交 `2aa40e52c703a02311ed233441f027b84499992c` 已推送，随后发布 [v0.6.40 RC1](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.40-rc1)。认证 GitHub API 回读确认标签目标、非草稿状态和 ZIP 资产摘要 `sha256:e426f29b0beb3c7a5357749fb46d9c1d15b0adaa9896135c3ba8b584e3564c2f`。后续从公开下载链接进行完整流式哈希校验：HTTP 200、`Content-Length` 638,008,263，实际读取 638,008,263 字节，SHA-256 `e426f29b0beb3c7a5357749fb46d9c1d15b0adaa9896135c3ba8b584e3564c2f`，历时 277.5 秒；数据未另存磁盘。ZIP 中 `old_apk` 为空目录，`env/webview2` 有固定版运行文件，Android SDK、Java 和系统镜像不在公开在线包中。这证明公开资产完整，不等于另一台空环境 Windows 上的首次组件下载与模拟器验收。
