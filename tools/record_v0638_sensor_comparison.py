@@ -175,7 +175,7 @@ Dialogue: 0,0:00:10.00,0:00:16.00,Stage,,0,0,0,,强制结束并冷启动：左�
                "color=c=0x102831:s=1600x900:r=25:d=16[bg];"
                "[bg][left]overlay=250:60:shortest=1[one];"
                "[one][right]overlay=900:60:shortest=1[two];"
-               "[two]ass=build/f01-v0638-sensor-device-video-r3/labels.ass[v]")
+               f"[two]ass={OUT.relative_to(ROOT).as_posix()}/labels.ass[v]")
     command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
             "-i", OUT / "baseline.mp4", "-i", OUT / "candidate.mp4",
             "-f", "lavfi", "-t", "16", "-i", "anullsrc=r=48000:cl=stereo",
@@ -196,9 +196,14 @@ Dialogue: 0,0:00:10.00,0:00:16.00,Stage,,0,0,0,,强制结束并冷启动：左�
 
 
 def main():
+    global OUT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reuse-dedicated-emulator", action="store_true")
+    parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
+    OUT = args.out.resolve()
+    if not OUT.is_relative_to((ROOT / "build").resolve()):
+        raise ValueError("Raw recording data must stay in the ignored build directory")
     if OUT.exists() or VIDEO.exists() or sha(EXE) != EXE_SHA:
         raise RuntimeError("Frozen EXE or fresh output requirement failed")
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
@@ -236,8 +241,12 @@ def main():
         print("Dedicated emulator started or safely reused", flush=True)
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
-            if adb("shell", "getprop", "sys.boot_completed", timeout=12).strip() == "1":
-                break
+            try:
+                if adb("shell", "getprop", "sys.boot_completed", timeout=12).strip() == "1":
+                    break
+            except RuntimeError as exc:
+                if "device 'emulator-5578' not found" not in str(exc) and "device offline" not in str(exc):
+                    raise
             time.sleep(2)
         else:
             raise RuntimeError("Dedicated emulator did not boot")
