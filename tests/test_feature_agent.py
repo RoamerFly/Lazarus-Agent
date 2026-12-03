@@ -484,6 +484,60 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(output.read_bytes(), b"signed-draft")
         self.assertEqual(calls, [name for name, _ in steps])
 
+    def test_model_interface_failure_preserves_only_current_signed_build(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+
+        def interrupted(session, *_args):
+            row = session.workspace.read_text("AndroidManifest.xml")
+            session.workspace.replace_text("AndroidManifest.xml", row["sha256"],
+                                           "<manifest/>", "<modified/>")
+            artifact = session.output.parent / "signed.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            session.build_count = session.successful_build_count = 1
+            raise ModelToolError("provider unavailable")
+
+        output = self.root / "interrupted/candidate.apk"
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._loop", side_effect=interrupted)):
+            result = run(Path("input.apk"), output, Path("tools"), 36, "source", "修复功能",
+                         {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
+        self.assertEqual(result["outcome"], "needs_input")
+        self.assertTrue(result["draft"])
+        self.assertEqual(result["completion_mode"], "model-interrupted-draft")
+        self.assertEqual(result["sha256"], digest(b"signed"))
+        self.assertEqual(output.read_bytes(), b"signed")
+        trace = json.loads((output.parent / "agent-trace.json").read_text(encoding="utf-8"))
+        self.assertTrue(trace["tools"][-1]["interrupted_draft"])
+
+        (self.root / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+
+        def interrupted_with_stale_build(session, *_args):
+            row = session.workspace.read_text("AndroidManifest.xml")
+            session.workspace.replace_text("AndroidManifest.xml", row["sha256"],
+                                           "<manifest/>", "<modified/>")
+            artifact = session.output.parent / "signed.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            row = session.workspace.read_text("AndroidManifest.xml")
+            session.workspace.replace_text("AndroidManifest.xml", row["sha256"],
+                                           "<modified/>", "<later-edit/>")
+            raise ModelToolError("provider unavailable")
+
+        stale = self.root / "stale/candidate.apk"
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._loop", side_effect=interrupted_with_stale_build)):
+            with self.assertRaisesRegex(ModelToolError, "provider unavailable"):
+                run(Path("input.apk"), stale, Path("tools"), 36, "source", "修复功能",
+                    {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
+        self.assertFalse(stale.exists())
+
     def test_failed_automatic_build_preserves_resumable_edits(self):
         facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
         calls = []

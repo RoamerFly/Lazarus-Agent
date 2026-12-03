@@ -407,7 +407,11 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                                  json.dumps(stack_evidence, ensure_ascii=False)})
             elif resumed_changes:
                 _checkpoint_build(session, messages, config, progress, "恢复草稿")
-            _loop(session, messages, definitions, config, progress)
+            try:
+                _loop(session, messages, definitions, config, progress)
+            except ModelToolError:
+                if not _interrupted_signed_draft(session, progress):
+                    raise
             result = {**session.outcome, "model": config["model"], "kind": "agent-patch",
                       "tool_trace": [{"tool": row["tool"], "ok": row["ok"]} for row in session.trace],
                       "source_sha256": expected_hash, "model_calls": session.model_calls,
@@ -756,6 +760,29 @@ def _automatic_draft_candidate(session, config, progress, reason):
     session.trace.append({"tool": "finish", "arguments": {"outcome": "candidate", "summary": summary},
                           "ok": True, "result": result, "automatic_draft": True})
     progress("已生成自动回编的待验证候选")
+    return True
+
+
+def _interrupted_signed_draft(session, progress):
+    """Keep a current signed build downloadable after the model interface fails.
+
+    Do not build anything new here: an unreviewed or stale edit must remain a
+    resumable trace, not a published APK.
+    """
+    if (session._workspace is None or session.artifact is None or
+            session.build_report is None or
+            session.built_revision != session.workspace.revision):
+        return False
+    expected = session.build_report.get("sha256")
+    if not isinstance(expected, str) or not session.artifact.is_file() or digest_file(session.artifact) != expected:
+        return False
+    summary = ("模型接口在签名构建后中断。已保留可下载草稿；模型尚未确认需求完成，"
+               "请以独立验收和用户复测为准，可继续反馈修复。")
+    session.finish("needs_input", summary)
+    session.completion_mode = "model-interrupted-draft"
+    session.trace.append({"tool": "finish", "arguments": {"outcome": "needs_input", "summary": summary},
+                          "ok": True, "result": {"finished": True}, "interrupted_draft": True})
+    progress("模型接口中断，已保留当前签名构建为待验证草稿")
     return True
 
 
