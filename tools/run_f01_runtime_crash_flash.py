@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--key-file", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--preflight", action="store_true", help="verify local editor without reading key or calling model")
     args = parser.parse_args()
     output = args.output.resolve()
     if not output.is_relative_to((ROOT / "build").resolve()) or output.exists():
@@ -56,18 +57,14 @@ def main():
     if args.dry_run:
         print(json.dumps(metadata, ensure_ascii=False))
         return
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
+    if not args.preflight and subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
         raise RuntimeError("Commit and push the frozen trial protocol before calling Flash")
-    if not args.key_file.is_file():
-        raise FileNotFoundError("Local Flash key file unavailable")
-    key = args.key_file.read_text(encoding="utf-8-sig").strip()
-    if not key:
-        raise ValueError("Local Flash key file is empty")
     output.mkdir(parents=True)
     os.environ["LAZARUS_STORAGE_ROOT"] = str(output / "storage")
     os.environ["LAZARUS_MIGRATE_LEGACY"] = "0"
     os.environ["REVIVER_SDK"] = str((ROOT / "dist/env/android-sdk").resolve())
     os.environ["REVIVER_JAVA_HOME"] = str((ROOT / "dist/env/jre").resolve())
+    os.environ["REVIVER_APKTOOL_JAR"] = str((ROOT / "dist/env/apktool/apktool_2.12.1.jar").resolve())
     os.environ["REVIVER_LAB"] = str(output / "lab")
     os.environ["REVIVER_AGENT_MODEL_TOKEN_CAP"] = str(TOKEN_CAP)
     sys.path.insert(0, str(ROOT))
@@ -76,9 +73,26 @@ def main():
     import feature_agent
     from agent_acceptance import _observe, parse_steps
     from agent_device import AgentDevice
+    from apk_edit_build import apktool_jar, decoded_apk
 
     if not bench_device.ready(36):
         raise RuntimeError("Private Android 16 x86_64 image is unavailable")
+    # Fail before the first paid model request if the local APK editor is absent
+    # or cannot decode this exact input. The verified bundled JAR avoids a
+    # redundant GitHub download in source-mode trials.
+    apktool_jar()
+    with decoded_apk(source) as decoded:
+        if not (decoded / "AndroidManifest.xml").is_file():
+            raise RuntimeError("Fixture did not decode")
+    if args.preflight:
+        print(json.dumps({"local_apktool_verified": True, "source_decoded": True,
+                          "model_called": False}, ensure_ascii=False), flush=True)
+        return
+    if not args.key_file.is_file():
+        raise FileNotFoundError("Local Flash key file unavailable")
+    key = args.key_file.read_text(encoding="utf-8-sig").strip()
+    if not key:
+        raise ValueError("Local Flash key file is empty")
     feature_agent.MAX_MODEL_TOKENS = TOKEN_CAP
     config = {"url": "https://api.deepseek.com", "model": "deepseek-flash",
               "key": key, "enabled": True, "reasoning_mode": "non-thinking"}
