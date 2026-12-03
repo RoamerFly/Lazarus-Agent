@@ -9,7 +9,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_VIDEO = ROOT / "交付/2026-12-03-Sensor-Readout-当前版复测/界面操作-精剪-v0.6.31.mp4"
+DEFAULT_VIDEO = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-v0638-同版设备对照.mp4"
 MAX_BYTES = 200_000_000
 
 
@@ -23,7 +23,7 @@ def digest(path):
 
 def default_output(video):
     return ROOT / "交付/2026-12-03-当前版候选" / (
-        f"重邮GGBond-F01-其他材料视频候选-v0.6.31-{digest(video)[:12]}.zip")
+        f"重邮GGBond-F01-其他材料视频候选-v0.6.38-{digest(video)[:12]}.zip")
 
 
 def inspect_video(video):
@@ -60,9 +60,9 @@ def package(video, output):
         raise ValueError("Video is not an MP4 file")
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.write(video, arcname="重邮GGBond-F01-工作台演示.mp4")
+        archive.write(video, arcname="重邮GGBond-F01-Android16设备对照.mp4")
     with zipfile.ZipFile(output) as archive:
-        if archive.testzip() is not None or archive.namelist() != ["重邮GGBond-F01-工作台演示.mp4"]:
+        if archive.testzip() is not None or archive.namelist() != ["重邮GGBond-F01-Android16设备对照.mp4"]:
             raise ValueError("Optional video ZIP did not verify")
         if hashlib.sha256(archive.read(archive.namelist()[0])).hexdigest() != digest(video):
             raise ValueError("Optional video ZIP changed the video bytes")
@@ -70,7 +70,7 @@ def package(video, output):
                 "video_sha256": digest(video), "zip_sha256": digest(output),
                 "zip_size_bytes": output.stat().st_size,
                 "video_technical_check": inspected,
-                "video_source": str(video), "video_archive_name": "重邮GGBond-F01-工作台演示.mp4"}
+                "video_source": str(video), "video_archive_name": "重邮GGBond-F01-Android16设备对照.mp4"}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
     print(json.dumps(manifest, ensure_ascii=False))
