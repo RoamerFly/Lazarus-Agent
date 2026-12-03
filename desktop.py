@@ -188,7 +188,7 @@ def main():
             # finishes, idle preview requests must not keep the window closing.
             server = uvicorn.Server(uvicorn.Config(workbench.app, host="127.0.0.1", port=port,
                                     log_config=None, access_log=False, loop="asyncio", http="h11", ws="none",
-                                    timeout_graceful_shutdown=5))
+                                    timeout_graceful_shutdown=16))
             service = threading.Thread(target=server.run, kwargs={"sockets":[sock]})
             service.start()
             for _ in range(100):

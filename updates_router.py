@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 from fastapi import APIRouter, HTTPException
@@ -29,6 +30,39 @@ router = APIRouter(prefix="/api/updates", tags=["updates"])
 _cached: dict[str, object] = {}
 _downloads: dict[str, "DownloadJob"] = {}
 _downloads_lock = threading.Lock()
+CHECK_TIMEOUT_SECONDS = 14
+_check_lock = threading.Lock()
+_check_task = None
+
+
+def _bounded_check_for_update():
+    """Bound a whole check even when Windows proxy DNS ignores socket timeouts."""
+    global _check_task
+    with _check_lock:
+        if _check_task is None or _check_task["done"].is_set():
+            task = {"done": threading.Event(), "started": time.monotonic(),
+                    "manifest": None, "error": None}
+            _check_task = task
+
+            def run():
+                try:
+                    task["manifest"] = check_for_update()
+                except Exception as error:
+                    task["error"] = error
+                finally:
+                    task["done"].set()
+
+            threading.Thread(target=run, daemon=True, name="lazarus-update-check").start()
+        else:
+            task = _check_task
+    remaining = max(0, CHECK_TIMEOUT_SECONDS - (time.monotonic() - task["started"]))
+    if not task["done"].wait(remaining):
+        raise UpdateError("更新检查超时，请稍后重试。")
+    if task["error"] is not None:
+        if isinstance(task["error"], UpdateError):
+            raise task["error"]
+        raise UpdateError("更新检查失败。") from task["error"]
+    return task["manifest"]
 
 
 @dataclass
@@ -68,7 +102,7 @@ def _require_manifest():
     manifest = _cached.get("manifest")
     if manifest is None:
         try:
-            manifest = check_for_update()
+            manifest = _bounded_check_for_update()
         except UpdateError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     if manifest is None:
@@ -87,7 +121,7 @@ def about() -> dict[str, str]:
 @router.post("/check")
 def check(startup: bool = False) -> dict[str, object]:
     try:
-        manifest = check_for_update()
+        manifest = _bounded_check_for_update()
     except UpdateError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     _cached["manifest"] = manifest

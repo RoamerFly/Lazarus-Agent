@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +15,29 @@ from updater import UpdateAsset, UpdateManifest
 
 
 class UpdatesRouterTests(unittest.TestCase):
+    def test_hung_proxy_check_times_out_without_blocking_shutdown(self):
+        gate = threading.Event()
+        calls = []
+
+        def stalled():
+            calls.append(1)
+            gate.wait(1)
+            return None
+
+        updates_router._check_task = None
+        try:
+            with patch("updates_router.check_for_update", side_effect=stalled), \
+                 patch.object(updates_router, "CHECK_TIMEOUT_SECONDS", 0.02):
+                with self.assertRaisesRegex(updates_router.UpdateError, "更新检查超时"):
+                    updates_router._bounded_check_for_update()
+                with self.assertRaisesRegex(updates_router.UpdateError, "更新检查超时"):
+                    updates_router._bounded_check_for_update()
+            self.assertEqual(len(calls), 1)
+        finally:
+            gate.set()
+            updates_router._check_task["done"].wait(1)
+            updates_router._check_task = None
+
     def test_about_route_is_mounted_on_loopback_workbench(self):
         client = TestClient(workbench.app, base_url="http://127.0.0.1:8767")
         response = client.get("/api/updates/about")

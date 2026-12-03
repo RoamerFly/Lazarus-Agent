@@ -100,7 +100,7 @@ class UpdaterTests(unittest.TestCase):
         content = b"signed-fixture-new-exe"
         manifest = self.manifest_for_asset(content)
         events = []
-        with patch("updater.urlopen", return_value=FakeResponse([content[:7], content[7:]])):
+        with patch("updater._open_https", return_value=FakeResponse([content[:7], content[7:]])):
             artifact = download_asset(manifest, "windows-x64-portable-exe", destination=self.root, progress=events.append)
         self.assertEqual(artifact.read_bytes(), content)
         self.assertEqual(events[-1].percent, 100)
@@ -115,12 +115,51 @@ class UpdaterTests(unittest.TestCase):
         cancelled = threading.Event()
         def stop(_event):
             cancelled.set()
-        with patch("updater.urlopen", return_value=FakeResponse([content])):
+        with patch("updater._open_https", return_value=FakeResponse([content])):
             with self.assertRaises(UpdateCancelled):
                 download_asset(manifest, "windows-x64-portable-exe", destination=self.root,
                                cancel_event=cancelled, progress=stop)
         self.assertFalse((self.root / "Lazarus-Agent.exe").exists())
         self.assertFalse((self.root / "Lazarus-Agent.exe.part").exists())
+
+    def test_manifest_fetch_uses_fixed_proxy_tunnel_across_https_redirect(self) -> None:
+        class Response:
+            def __init__(self, status, location=None):
+                self.status, self.location = status, location
+
+            def getheader(self, name):
+                return self.location if name == "Location" else None
+
+            def read(self, _size):
+                return b"signed"
+
+        class Connection:
+            def __init__(self, response):
+                self.response, self.tunnel, self.path, self.closed = response, None, None, False
+
+            def set_tunnel(self, host, port):
+                self.tunnel = (host, port)
+
+            def request(self, _method, path, headers):
+                self.path = path
+
+            def getresponse(self):
+                return self.response
+
+            def close(self):
+                self.closed = True
+
+        from updater import _get
+        first = Connection(Response(302, "https://github.com/owner/repo/release.json"))
+        second = Connection(Response(200))
+        with patch("updater.getproxies", return_value={"https": "http://127.0.0.1:7890"}), \
+             patch("updater.http.client.HTTPSConnection", side_effect=[first, second]) as opened:
+            result = _get("https://github.com/owner/repo/latest.json")
+        self.assertEqual(result, b"signed")
+        self.assertEqual(first.tunnel, ("github.com", 443))
+        self.assertEqual(second.path, "/owner/repo/release.json")
+        self.assertTrue(first.closed and second.closed)
+        self.assertEqual(opened.call_count, 2)
 
     def test_ignore_is_exact_version_only(self) -> None:
         notice = self.root / "update-notices.json"

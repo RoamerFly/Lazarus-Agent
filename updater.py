@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import base64
+from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -16,9 +18,8 @@ import re
 import sys
 import threading
 from typing import Any, Callable
-from urllib.error import URLError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlparse
+from urllib.request import getproxies
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -134,17 +135,60 @@ def parse_manifest(manifest_bytes: bytes) -> UpdateManifest:
     )
 
 
-def _get(url: str) -> bytes:
+@contextmanager
+def _open_https(url: str, *, timeout: int):
+    """Open HTTPS with a fixed proxy tunnel, avoiding Windows proxy-bypass DNS."""
     if not _safe_https(url):
         raise UpdateError("仅允许 HTTPS 更新地址。")
-    request = Request(url, headers={"User-Agent": f"Lazarus-Agent/{APP_VERSION}", "Accept": "application/json"})
-    try:
-        with urlopen(request, timeout=12) as response:
-            if response.status != 200:
-                raise UpdateError(f"更新服务器返回 HTTP {response.status}。")
-            return response.read()
-    except (OSError, URLError) as error:
-        raise UpdateError("暂时无法连接更新服务。") from error
+    current = url
+    for _ in range(6):
+        target = urlparse(current)
+        proxy = getproxies().get("https")
+        connection = None
+        try:
+            if proxy:
+                proxy_url = urlparse(proxy if "://" in proxy else "http://" + proxy)
+                if proxy_url.scheme != "http" or not proxy_url.hostname or proxy_url.username:
+                    raise UpdateError("更新服务仅支持无认证的 HTTP 代理。")
+                connection = http.client.HTTPSConnection(
+                    proxy_url.hostname, proxy_url.port or 80, timeout=timeout)
+                connection.set_tunnel(target.hostname, target.port or 443)
+            else:
+                connection = http.client.HTTPSConnection(
+                    target.hostname, target.port or 443, timeout=timeout)
+            path = target.path or "/"
+            if target.query:
+                path += "?" + target.query
+            connection.request("GET", path, headers={
+                "Host": target.netloc, "User-Agent": f"Lazarus-Agent/{APP_VERSION}"})
+            response = connection.getresponse()
+            if response.status in {301, 302, 303, 307, 308}:
+                location = response.getheader("Location")
+                if not location:
+                    raise UpdateError("更新服务器重定向缺少地址。")
+                next_url = urljoin(current, location)
+                if not _safe_https(next_url):
+                    raise UpdateError("更新服务器重定向到不安全的地址。")
+                current = next_url
+                continue
+            yield response
+            return
+        except OSError as error:
+            raise UpdateError("暂时无法连接更新服务。") from error
+        finally:
+            if connection is not None:
+                connection.close()
+    raise UpdateError("更新服务器重定向次数过多。")
+
+
+def _get(url: str) -> bytes:
+    with _open_https(url, timeout=12) as response:
+        if response.status != 200:
+            raise UpdateError(f"更新服务器返回 HTTP {response.status}。")
+        data = response.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise UpdateError("更新清单超过大小限制。")
+        return data
 
 
 def check_for_update() -> UpdateManifest | None:
@@ -230,8 +274,7 @@ def download_asset(
             pass
     temporary = target.with_suffix(target.suffix + ".part")
     try:
-        request = Request(asset.url, headers={"User-Agent": f"Lazarus-Agent/{APP_VERSION}"})
-        with urlopen(request, timeout=30) as response, temporary.open("wb") as output:
+        with _open_https(asset.url, timeout=30) as response, temporary.open("wb") as output:
             if response.status != 200:
                 raise UpdateError(f"安装包下载失败（HTTP {response.status}）。")
             raw_total = response.headers.get("Content-Length")
@@ -252,7 +295,7 @@ def download_asset(
             raise UpdateError("安装包 SHA-256 不匹配，已拒绝安装。")
         os.replace(temporary, target)
         return target
-    except (OSError, URLError) as error:
+    except OSError as error:
         raise UpdateError("安装包下载失败。") from error
     finally:
         temporary.unlink(missing_ok=True)
