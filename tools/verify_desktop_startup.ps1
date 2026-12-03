@@ -1,7 +1,8 @@
 param(
     [int]$Port = 0,
     [Parameter(Mandatory)][string]$Storage,
-    [Parameter(Mandatory)][string]$Receipt
+    [Parameter(Mandatory)][string]$Receipt,
+    [switch]$ExpectFallback
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -10,18 +11,24 @@ $storagePath = [IO.Path]::GetFullPath((Join-Path $root $Storage))
 $receiptPath = [IO.Path]::GetFullPath((Join-Path $root $Receipt))
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'EXE missing' }
 if (Test-Path -LiteralPath $storagePath) { throw 'Isolated storage already exists; choose a new path' }
-$probe = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,
-                                  [Net.Sockets.SocketType]::Stream,
-                                  [Net.Sockets.ProtocolType]::Tcp)
-try {
-    $probe.ExclusiveAddressUse = $true
-    $probe.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, $Port))
-    if ($Port -eq 0) { $Port = ([Net.IPEndPoint]$probe.LocalEndPoint).Port }
-} catch {
-    throw "Port $Port cannot bind to loopback: $($_.Exception.Message)"
-} finally {
-    $probe.Dispose()
+if (-not $ExpectFallback) {
+    $probe = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,
+                                      [Net.Sockets.SocketType]::Stream,
+                                      [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $probe.ExclusiveAddressUse = $true
+        $probe.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, $Port))
+        if ($Port -eq 0) { $Port = ([Net.IPEndPoint]$probe.LocalEndPoint).Port }
+    } catch {
+        throw "Port $Port cannot bind to loopback: $($_.Exception.Message)"
+    } finally {
+        $probe.Dispose()
+    }
+} elseif ($Port -eq 0) {
+    throw 'Fallback check requires a preferred port'
 }
+$requestedPort = $Port
+$actualPort = $Port
 New-Item -ItemType Directory -Path $storagePath -Force | Out-Null
 New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force | Out-Null
 $env:LAZARUS_STORAGE_ROOT = $storagePath
@@ -46,9 +53,15 @@ try {
     $desktopId = [int]$launcher.Id
     $deadline = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {
+        if ($ExpectFallback -and $desktopId) {
+            $ownedListener = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+                Where-Object { $_.OwningProcess -eq $desktopId -and $_.LocalAddress -eq '127.0.0.1' } |
+                Select-Object -First 1
+            if ($ownedListener) { $actualPort = [int]$ownedListener.LocalPort }
+        }
         try {
-            $config = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/config" -TimeoutSec 2
-            $page = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2
+            $config = Invoke-RestMethod -Uri "http://127.0.0.1:$actualPort/api/config" -TimeoutSec 2
+            $page = Invoke-WebRequest -Uri "http://127.0.0.1:$actualPort/" -UseBasicParsing -TimeoutSec 2
             $configOk = $config.desktop_protocol -eq 1
             $indexOk = $page.StatusCode -eq 200 -and $page.Content -match 'Lazarus Agent'
             $editingReady = [bool]$config.editing_ready
@@ -61,7 +74,8 @@ try {
                 $windowHandle = [int64]$active.MainWindowHandle
             }
         }
-        if ($configOk -and $indexOk -and $desktopId -and $windowHandle -gt 0) { break }
+        if ($configOk -and $indexOk -and $desktopId -and $windowHandle -gt 0 -and
+                (-not $ExpectFallback -or $actualPort -ne $requestedPort)) { break }
         Start-Sleep -Milliseconds 500
     }
     if (-not ($configOk -and $indexOk -and $desktopId -and $windowHandle -gt 0)) {
@@ -104,11 +118,13 @@ $taskProcesses = @(Get-CimInstance Win32_Process -Filter "name='Lazarus-Agent.ex
     Where-Object { $_.ProcessId -eq $desktopId })
 $taskWebViews = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) })
-$listener = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+$listener = @(Get-NetTCPConnection -LocalPort $actualPort -State Listen -ErrorAction SilentlyContinue)
 $receiptData = [ordered]@{
     schema = 1
     exe_sha256 = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    isolated_port = $Port
+    requested_port = $requestedPort
+    isolated_port = $actualPort
+    fallback_observed = $actualPort -ne $requestedPort
     isolated_storage = $storagePath
     backend_ready = $configOk
     index_ready = $indexOk
@@ -131,4 +147,5 @@ $receiptData = [ordered]@{
 Write-Output ($receiptData | ConvertTo-Json -Compress -Depth 5)
 if ($failure -or -not $configOk -or -not $indexOk -or -not $windowHandle -or
         -not $webviewProcessObserved -or $webviewInitError -or -not $shutdownLogged -or
-        -not $receiptData.task_owned_processes_and_listening_port_cleared) { exit 1 }
+        -not $receiptData.task_owned_processes_and_listening_port_cleared -or
+        ($ExpectFallback -and -not $receiptData.fallback_observed)) { exit 1 }
