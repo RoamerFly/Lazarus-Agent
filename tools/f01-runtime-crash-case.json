@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "target_api": 36,
+  "source": "fixtures/field-route-crash/field-route-crash.apk",
+  "source_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+  "model": "deepseek-flash",
+  "request": "这份离线路线单在 Android 16 上能打开，但点击 Open south route 后闪退。请根据 APK 和运行故障定位原因，修复后保持南线显示 Active route: South 与 Inspect the pump seal，北线显示 Active route: North 与 Check the valve position。不要删除路线按钮或写死单一页面，生成可安装的 APK。",
+  "steps": [
+    ["expect", "Active route: North"],
+    ["expect", "Check the valve position"],
+    ["tap", "Open south route"],
+    ["expect", "Active route: South"],
+    ["expect", "Inspect the pump seal"],
+    ["tap", "Open north route"],
+    ["expect", "Active route: North"],
+    ["expect", "Check the valve position"],
+    ["cold_start"],
+    ["expect", "Active route: North"],
+    ["tap", "Open south route"],
+    ["expect", "Inspect the pump seal"]
+  ]
+}

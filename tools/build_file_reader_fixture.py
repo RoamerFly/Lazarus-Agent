@@ -18,6 +18,9 @@ from reviver import run, test_key
 
 
 def _platform_jar():
+    explicit = os.environ.get("REVIVER_FIXTURE_ANDROID_JAR", "").strip()
+    if explicit and Path(explicit).is_file():
+        return Path(explicit)
     candidates = sorted(SDK.glob("platforms/android-*/android.jar"), reverse=True)
     return next((candidate for candidate in candidates if candidate.is_file()), None)
 
@@ -27,6 +30,7 @@ VARIANTS = {
     "tea-timer": ("tea-timer", "MainActivity.java", "tea-timer-en.apk"),
     "reader": ("file-reader", "FileReaderActivity.java", "file-reader-forgets-selection.apk"),
     "field-route": ("field-route", "RouteActivity.java", "field-route-legacy.apk"),
+    "field-route-crash": ("field-route-crash", "RouteActivity.java", "field-route-crash.apk"),
     "vault": ("file-reader-variant", "ChoiceVaultActivity.java", "memo-vault-forgets-selection.apk"),
     "umbrella-desk": ("umbrella-desk", "LoanActivity.java", "umbrella-desk-en.apk"),
 }
