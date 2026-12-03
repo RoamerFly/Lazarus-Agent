@@ -13,3 +13,5 @@
 | 公开在线 ZIP 候选 | `Lazarus-Agent-windows-x64-online-v0.6.40.zip` 为 638,008,263 字节，SHA-256 `e426f29b0beb3c7a5357749fb46d9c1d15b0adaa9896135c3ba8b584e3564c2f`；702 个文件。独立目录解压后自检及服务启动通过，未借用主机 Android SDK 或 Java。回执 `build/v0640-public-verify.json` SHA-256 `3d8d2c6b4ff8ff89e25fb75cf83dd1376b6acf9dfe502746fbc99cd94c94fea8`。首次使用仍须按需下载 Android 组件。 |
 
 本轮未发起真实模型调用，也没有把 v0.6.39 的模型和 Sensor Readout 模拟器结果重写为 v0.6.40 同版结果。新版本的 APK 功能闭环与 ARM64 真机仍需按同版重新验证；赛事申报书、独立用户试用和平台提交回执也未完成。
+
+源码提交 `2aa40e52c703a02311ed233441f027b84499992c` 已推送，随后发布 [v0.6.40 RC1](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.40-rc1)。认证 GitHub API 回读确认标签目标、非草稿状态和 ZIP 资产摘要 `sha256:e426f29b0beb3c7a5357749fb46d9c1d15b0adaa9896135c3ba8b584e3564c2f`。本轮没有从公网完整重下载 638 MB ZIP。
