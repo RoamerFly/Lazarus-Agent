@@ -20,6 +20,7 @@ from reviver import INSTALL_FLOOR, repair
 MAX_ROUNDS = 40
 MAX_CALLS = 72
 MAX_BUILDS = 4
+MAX_BUILD_ATTEMPTS = 10
 MAX_MODEL_TOKENS = 250_000
 MAX_FOCUSED_MODEL_TOKENS = 60_000
 METHOD_CONTEXT_COMPACT_CHARS = 24_000
@@ -110,7 +111,7 @@ replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显
 先说明简短的分析计划。每次调用工具后检查真实结果，错误要读取原因并修正后继续。
 多个互不依赖的只读查询可在同一响应中并列调用，拿到结果后统一判断；编辑前仍需核对真实文件哈希和代码。
 新增和修改 smali 时检查寄存器、签名、生命周期和分支。资源修改要检查不同配置下的覆盖。
-构建工具会处理目标系统安装门槛，最多构建四次。只有目标行为需要时才修改目标 SDK。首次启动的系统提示不属于应用功能故障。
+构建工具会处理目标系统安装门槛，最多交付四个成功签名候选；编译失败的重试仍受总尝试次数限制。只有目标行为需要时才修改目标 SDK。首次启动的系统提示不属于应用功能故障。
 目标操作验证通过后结束本轮，避免无关改动。如果实验失败，可还原为已成功构建的文件内容；哈希完全一致时可使用已有候选。
 有设备工具时应测试最新候选，基于界面执行与需求有关的操作。安装启动成功只能证明安装启动。
 画布、图表、图片和系统弹窗若不在界面树中，应按需调用 capture_screen 查看当前设备画面；截图仍需结合运行日志与用户需求判断。
@@ -135,6 +136,7 @@ class Session:
         self.source, self.output, self.tools, self.api = source, output, tools, api
         self.facts, self.progress, self.tester = facts, progress, tester
         self.build_count = 0
+        self.successful_build_count = 0
         self.built_revision = None
         self.successful_builds = {}
         self.artifact = None
@@ -232,8 +234,10 @@ class Session:
         raise ValueError("未知工具或参数格式无效")
 
     def start_build(self):
-        if self.build_count >= MAX_BUILDS:
+        if self.successful_build_count >= MAX_BUILDS:
             raise ValueError("本轮构建次数已用完，请说明具体阻碍")
+        if self.build_count >= MAX_BUILD_ATTEMPTS:
+            raise ValueError("本轮构建尝试次数已用完，请说明具体阻碍")
         self.build_count += 1
         self.device_report = None
         self.built_revision = None
@@ -250,7 +254,7 @@ class Session:
             candidate, report = saved
             if candidate.is_file() and digest_file(candidate) == report.get("sha256"):
                 self.device_report = None
-                return {**self.built(candidate, report, reusable=True), "reused": True}
+                return {**self.built(candidate, report, reusable=True, count_success=False), "reused": True}
             self.successful_builds.pop(identity, None)
         attempt = self.start_build()
         edited = attempt / "edited.apk"
@@ -279,10 +283,12 @@ class Session:
             raise ValueError("批量处理时输入 APK 发生变化")
         return {**self.built(candidate, report), "localization": report["transform"]}
 
-    def built(self, candidate, report, *, reusable=False):
+    def built(self, candidate, report, *, reusable=False, count_success=True):
         self.artifact = candidate
         self.build_report = report
         self.built_revision = self.workspace.revision
+        if count_success:
+            self.successful_build_count += 1
         changes = self.changes()
         if reusable:
             self.successful_builds[self.change_identity(changes)] = (candidate, report)
@@ -380,6 +386,7 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                       "source_sha256": expected_hash, "model_calls": session.model_calls,
                       "model_usage": session.model_usage, "model_versions": session.model_versions,
                       "build_count": session.build_count,
+                      "successful_build_count": session.successful_build_count,
                       "resumed_changes": resumed_changes,
                       "completion_mode": session.completion_mode}
             if session.outcome["outcome"] == "candidate":
@@ -415,6 +422,7 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                             "changes": session.changes(), "model_calls": session.model_calls,
                             "model_usage": session.model_usage, "model_versions": session.model_versions,
                             "build_count": session.build_count,
+                            "successful_build_count": session.successful_build_count,
                             "resumed_changes": resumed_changes,
                             "completion_mode": session.completion_mode},
                            ensure_ascii=False, indent=2),

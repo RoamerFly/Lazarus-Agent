@@ -934,14 +934,52 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(result["sha256"], report["sha256"])
             self.assertEqual(session.artifact, artifact)
             self.assertEqual(session.build_count, 1)
+            self.assertEqual(session.successful_build_count, 1)
             self.assertIsNone(session.device_report)
 
             session.build_count = 4
+            session.successful_build_count = 4
             self.assertTrue(session.build()["reused"])
             self.assertEqual(session.build_count, 4)
+            self.assertEqual(session.successful_build_count, 4)
             artifact.write_bytes(b"tampered")
             with self.assertRaisesRegex(ValueError, "构建次数已用完"):
                 session.build()
+
+    def test_compile_errors_leave_room_for_a_later_signed_candidate(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36,
+                          {"sha256": "source", "package": "example"}, lambda _: None, None)
+        path = "AndroidManifest.xml"
+        read = session.workspace.read_text(path)
+        session.workspace.replace_text(path, read["sha256"], "<manifest/>", "<fixed/>")
+        calls = []
+
+        def compile_apk(_source, destination, _api, _tools, _transform):
+            calls.append(destination)
+            if len(calls) <= 4:
+                raise RuntimeError("smali compilation failed")
+            destination.write_bytes(b"signed")
+            return {"source_sha256": "source", "sha256": digest(b"signed")}
+
+        with (session.stack, patch("feature_agent.build_modified", side_effect=compile_apk),
+              patch("feature_agent.inspect_package", return_value={
+                  "package": "example", "min_sdk": 2, "target_sdk": 24})):
+            for _ in range(4):
+                with self.assertRaisesRegex(RuntimeError, "smali compilation failed"):
+                    session.build()
+            self.assertEqual(session.successful_build_count, 0)
+            result = session.build()
+        self.assertTrue(result["built"])
+        self.assertEqual(session.build_count, 5)
+        self.assertEqual(session.successful_build_count, 1)
+
+    def test_failed_build_attempts_have_a_hard_limit(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.build_count = 10
+        with self.assertRaisesRegex(ValueError, "构建尝试次数已用完"):
+            session.start_build()
 
     def test_build_failure_is_returned_to_model_for_repair(self):
         def call(name, **args):
@@ -998,5 +1036,6 @@ class WorkspaceTests(unittest.TestCase):
                                                    "completion_tokens": 21, "total_tokens": 91})
         self.assertEqual(result["model_versions"], [{"model": "deepseek-flash", "fingerprint": None}])
         self.assertEqual(result["build_count"], 2)
+        self.assertEqual(result["successful_build_count"], 1)
         self.assertFalse(result["tool_trace"][2]["ok"])
         self.assertNotIn("provider-continuation", (self.root/"out/agent-trace.json").read_text(encoding="utf-8"))

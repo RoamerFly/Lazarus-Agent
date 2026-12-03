@@ -177,7 +177,8 @@ def main():
     sock = None
     try:
         sock, port, owns_service = bind_service(
-            port, explicit="REVIVER_PORT" in os.environ, existing_app=existing_app)
+            port, explicit=os.environ.get("REVIVER_PORT_STRICT") == "1",
+            existing_app=existing_app)
         url = f"http://127.0.0.1:{port}"
         if owns_service:
             os.environ["REVIVER_PORT"] = str(port)

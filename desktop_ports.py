@@ -14,9 +14,9 @@ def _new_socket():
 def bind_service(requested_port, *, explicit, existing_app):
     """Return (socket, actual_port, owns_listener).
 
-    The default port may be reserved by Windows even if no process listens on
-    it. In that case the OS picks an available port before workbench imports
-    its port-dependent configuration. An explicitly requested port stays exact.
+    Windows may reserve a port even if no process listens on it. Unless strict
+    binding was requested, the OS picks an available port before workbench
+    imports its port-dependent configuration.
     """
     if type(requested_port) is not int or not 1 <= requested_port <= 65535:
         raise ValueError("本地端口必须在 1 至 65535 之间")

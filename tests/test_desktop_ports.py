@@ -64,6 +64,22 @@ class DesktopPortTests(unittest.TestCase):
         finally:
             socket_for_app.close()
 
+    def test_configured_port_conflict_can_fall_back_without_strict_mode(self):
+        held = socket.socket()
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        try:
+            requested = held.getsockname()[1]
+            socket_for_app, actual, owns = bind_service(
+                requested, explicit=False, existing_app=lambda _: False)
+            try:
+                self.assertTrue(owns)
+                self.assertNotEqual(actual, requested)
+            finally:
+                socket_for_app.close()
+        finally:
+            held.close()
+
 
 if __name__ == "__main__":
     unittest.main()
