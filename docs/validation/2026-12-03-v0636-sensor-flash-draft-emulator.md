@@ -4,7 +4,7 @@
 
 ## 真实 Flash 续修
 
-在上轮无编辑失败轨迹上，`deepseek-flash` 非思考模式本轮返回 5 次，供应商用量 47,082 tokens（提示 45,471、输出 1,611）。模型读取既有方法并成功修改了 `ReadoutActivity.smali`、`OverviewActivity.smali`：详情页记录传感器索引，首页冷启动读取索引，确认索引在当前列表范围内后跳到详情。请求下一次模型响应前触及本轮 50,000 tokens 预算，**模型没有调用构建或发布候选**。原始回执 `build/f01-v0636-sensor-persistence-resume-flash/receipt.json` SHA-256 `966038189e255e4b2ed652429b6a42d8e526af52c0dd1b0f88fe6a8bb250bc`；编辑轨迹 `build/f01-v0636-sensor-persistence-resume-flash/storage/data/jobs/66667368a8b648c5bd4d07879f1db37b/feature-candidates/002205d0ae974f0e8cbf9882f162190a/agent-trace.json` SHA-256 `985a3b06f75fe97b68f65ec464b0f280e761fcfe26af2e2a0683322791f5321f`。Key、原始轨迹和第三方 APK 只在本机忽略目录。
+在上轮无编辑失败轨迹上，`deepseek-flash` 非思考模式本轮返回 5 次，供应商用量 47,082 tokens（提示 45,471、输出 1,611）。模型读取既有方法并成功修改了 `ReadoutActivity.smali`、`OverviewActivity.smali`：详情页记录传感器索引，首页冷启动读取索引，确认索引在当前列表范围内后跳到详情。请求下一次模型响应前触及本轮 50,000 tokens 预算，**模型没有调用构建或发布候选**。原始回执 `build/f01-v0636-sensor-persistence-resume-flash/receipt.json` SHA-256 `966038189e255e4b2ed652429b6a42d8e526af52c0dd1b0f88fefe6a8bb250bc`；编辑轨迹 `build/f01-v0636-sensor-persistence-resume-flash/storage/data/jobs/66667368a8b648c5bd4d07879f1db37b/feature-candidates/002205d0ae974f0e8cbf9882f162190a/agent-trace.json` SHA-256 `985a3b06f75fe97b68f65ec464b0f280e761fcfe26af2e2a0683322791f5321f`。Key、原始轨迹和第三方 APK 只在本机忽略目录。
 
 ## 离线重放与独立行为验收
 
