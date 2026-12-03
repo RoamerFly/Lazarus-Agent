@@ -210,3 +210,44 @@ class RuntimeFeedbackTests(unittest.TestCase):
             self.assertEqual(len(invocations), 2)
             self.assertEqual(invocations[1]["feedback_image"], IMAGE)
             self.assertNotIn("unit-only", (folder / "state.json").read_text(encoding="utf-8"))
+
+    def test_automatic_draft_is_labeled_and_kept_unverified_when_acceptance_fails(self):
+        from fastapi.testclient import TestClient
+        import workbench
+
+        def agent(_source, output, _tools, _api, _hash, _request, _config, _progress, **_kwargs):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"candidate")
+            return {"outcome": "candidate", "summary": "模型预算耗尽后自动回编，功能尚待核验。",
+                    "completion_mode": "automatic-draft", "sha256": "candidate-hash", "api": 36}
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), \
+                patch("agent_acceptance.verify", return_value={"status": "not-verified", "targets": []}), \
+                patch("diagnose.manifest_changes", return_value=[]), \
+                patch.object(workbench, "signing_fingerprints", return_value=[]), \
+                patch.object(workbench, "ready", return_value=False):
+            job = "d" * 32
+            folder = Path(temporary) / job
+            folder.mkdir()
+            (folder / "original.apk").write_bytes(b"original")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [],
+                                   "tests": [], "package": {"package": "sample.app", "sha256": "hash"}})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            route = "/api/jobs/" + job
+            self.assertEqual(client.post(route + "/message", json={"kind": "issue", "text": "修复功能",
+                                                                   "use_configured_model": True},
+                                         headers={"x-reviver-token": workbench.TOKEN}).status_code, 200)
+            for _ in range(100):
+                state = client.get(route).json()
+                if state["status"] != "running":
+                    break
+                time.sleep(.01)
+            self.assertEqual(state["status"], "ready")
+            message = state["messages"][-1]
+            self.assertEqual(message["tone"], "warning")
+            self.assertIn("自动收尾说明", message["text"])
+            self.assertIn("独立验收未全部通过", message["text"])
+            self.assertEqual(state["feature_candidates"][state["latest_feature_candidate"]]
+                             ["completion_mode"], "automatic-draft")

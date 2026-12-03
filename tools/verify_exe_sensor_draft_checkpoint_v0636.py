@@ -29,6 +29,7 @@ DEFAULT_OUT = ROOT / "build/f01-v0636-sensor-draft-exe-checkpoint-r5"
 
 
 class FinishStub(BaseHTTPRequestHandler):
+    label = "local-finish-stub"
     calls = 0
     checkpoint_sha = None
     error = None
@@ -129,7 +130,7 @@ def main():
                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
     receipt = {"exe_sha256": args.exe_sha256, "source_sha256": SOURCE_SHA256,
                "base_sha256": BASE_SHA256, "draft_id": DRAFT_ID,
-               "model": "local-finish-stub", "real_model_calls": 0,
+               "model": FinishStub.label, "real_model_calls": 0,
                "tool_temp_mode": "auto" if args.auto_tool_temp else "explicit"}
     try:
         base = f"http://127.0.0.1:{app_port}"
@@ -166,9 +167,12 @@ def main():
             candidate.write_bytes(request(base, f"/api/jobs/{JOB_ID}/feature-candidates/{run_id}", token))
             receipt["candidate_sha256"] = sha(candidate)
             receipt["acceptance"] = item.get("acceptance")
+            receipt["completion_mode"] = item.get("completion_mode")
         if (state["status"] != "ready" or FinishStub.calls != 1 or FinishStub.error or
                 receipt.get("candidate_sha256") != FinishStub.checkpoint_sha or
-                (receipt.get("acceptance") or {}).get("status") != "behavior-verified"):
+                (receipt.get("acceptance") or {}).get("status") != "behavior-verified" or
+                (FinishStub.label == "local-budget-stub" and
+                 receipt.get("completion_mode") != "automatic-draft")):
             raise RuntimeError("Frozen EXE did not publish a behavior-verified candidate")
         print(json.dumps({"status": receipt["status"], "candidate_sha256": receipt["candidate_sha256"],
                           "acceptance": receipt["acceptance"]["status"]}, ensure_ascii=False), flush=True)

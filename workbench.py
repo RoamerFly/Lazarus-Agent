@@ -394,7 +394,9 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
                 level += "全部所选系统已安装启动，尚未指定功能验收步骤。"
             else:
                 level += "独立验收未全部通过，请查看逐系统报告。"
-            add_message(state, "assistant", level + "\n\nAgent 说明：\n" + result["summary"],
+            explanation = ("自动收尾说明" if result.get("completion_mode") == "automatic-draft"
+                           else "Agent 说明")
+            add_message(state, "assistant", level + "\n\n" + explanation + "：\n" + result["summary"],
                         feature_candidate_id=run_id,
                         tone="success" if acceptance["status"] == "behavior-verified" else "warning")
         else:

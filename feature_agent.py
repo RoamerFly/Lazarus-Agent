@@ -145,6 +145,7 @@ class Session:
         self.resume_navigation = ""
         self.finished = False
         self.outcome = None
+        self.completion_mode = "model"
         self.lookup = None
         self.lookup_count = 0
         self.model_calls = 0
@@ -368,7 +369,8 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                       "source_sha256": expected_hash, "model_calls": session.model_calls,
                       "model_usage": session.model_usage, "model_versions": session.model_versions,
                       "build_count": session.build_count,
-                      "resumed_changes": resumed_changes}
+                      "resumed_changes": resumed_changes,
+                      "completion_mode": session.completion_mode}
             if session.outcome["outcome"] == "candidate":
                 with tempfile.TemporaryDirectory(dir=output.parent, prefix="publish-") as temporary:
                     staged = Path(temporary) / "candidate.apk"
@@ -402,7 +404,8 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                             "changes": session.changes(), "model_calls": session.model_calls,
                             "model_usage": session.model_usage, "model_versions": session.model_versions,
                             "build_count": session.build_count,
-                            "resumed_changes": resumed_changes},
+                            "resumed_changes": resumed_changes,
+                            "completion_mode": session.completion_mode},
                            ensure_ascii=False, indent=2),
                 encoding="utf-8")
 
@@ -502,6 +505,8 @@ def _loop(session, messages, definitions, config, progress):
         if session.model_usage["total_tokens"] >= token_limit:
             if _budget_closeout(session, config, progress):
                 return
+            if _automatic_draft_candidate(session, config, progress, "模型 token 预算已用尽"):
+                return
             raise ModelToolError("本轮模型 token 用量达到上限；已保存工具记录，请缩小检索范围后继续")
         if text_context_size(messages) > 240000:
             raise ModelToolError("本轮上下文已达上限，请缩小需求范围后继续")
@@ -511,6 +516,8 @@ def _loop(session, messages, definitions, config, progress):
                          (4 * max(session.last_agent_request_chars or 1, 1))) + 512
             if session.model_usage["total_tokens"] + projected >= token_limit:
                 if _budget_closeout(session, config, progress):
+                    return
+                if _automatic_draft_candidate(session, config, progress, "下一次模型请求预计超出预算"):
                     return
                 raise ModelToolError("预计下一次模型请求将超过本轮 token 上限；已保存工具记录，请缩小需求后继续")
         def record_agent_usage(usage, model, fingerprint):
@@ -592,6 +599,8 @@ def _loop(session, messages, definitions, config, progress):
                 and session.focus_start_changes is not None
                 and session.change_identity(session.changes()) != session.focus_start_changes):
             _checkpoint_build(session, messages, config, progress, "崩溃定点编辑")
+    if _automatic_draft_candidate(session, config, progress, "本轮执行次数已达上限"):
+        return
     raise ModelToolError("本轮达到执行上限，分析和工具记录已保存")
 
 
@@ -672,6 +681,32 @@ def _checkpoint_build(session, messages, config, progress, reason):
                      f"{reason}后的自动构建检查（不等于设备验收或候选发布）：" +
                      json.dumps(checkpoint, ensure_ascii=False) +
                      "。请检查结果；成功则测试目标行为，失败则继续修改后重新构建。"})
+    return checkpoint
+
+
+def _automatic_draft_candidate(session, config, progress, reason):
+    """Publish a signed edit as a draft when model limits prevent its own finish.
+
+    This is a build checkpoint, not a claim that the requested behavior works.
+    The workbench must run its independent acceptance before describing it.
+    """
+    if not session.changes():
+        return False
+    try:
+        session.require_current_build()
+    except ValueError:
+        checkpoint = _checkpoint_build(session, [], config, progress, "预算收尾")
+        if not checkpoint["ok"]:
+            progress("预算收尾回编失败，保留可继续修复的草稿记录")
+            return False
+    summary = (f"{reason}。已自动回编并校验当前修改，生成待验证候选；"
+               "模型尚未确认需求已完成，具体行为以独立验收和用户复测为准。")
+    result = session.finish("candidate", summary)
+    session.completion_mode = "automatic-draft"
+    session.trace.append({"tool": "finish", "arguments": {"outcome": "candidate", "summary": summary},
+                          "ok": True, "result": result, "automatic_draft": True})
+    progress("已生成自动回编的待验证候选")
+    return True
 
 
 def _budget_closeout(session, config, progress):

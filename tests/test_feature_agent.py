@@ -407,6 +407,80 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(session.finished)
         self.assertTrue(session.trace[-1]["budget_closeout"])
 
+    def test_edited_apk_is_auto_built_as_unverified_draft_when_budget_runs_out(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        calls = []
+
+        def model(_url, payload, _key, **kwargs):
+            number = len(calls)
+            name = "read_text" if number == 0 else "replace_text"
+            args = ({"path": "AndroidManifest.xml"} if number == 0 else
+                    {"path": "AndroidManifest.xml", "sha256": digest(b"<manifest/>"),
+                     "old": "<manifest/>", "new": "<modified/>"})
+            calls.append(name)
+            kwargs["observe_usage"]({"prompt_tokens": 10, "completion_tokens": 10,
+                                      "total_tokens": 10 if number == 0 else 250_000},
+                                     "test-model", None)
+            return {"role": "assistant", "tool_calls": [{"id": str(number),
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        def build(session):
+            session.build_count += 1
+            artifact = session.output.parent / "built.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent.Session.build", new=build),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("input.apk"), self.root / "draft-out/candidate.apk", Path("tools"),
+                         36, "source", "增加任意功能",
+                         {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
+        self.assertEqual(calls, ["read_text", "replace_text"])
+        self.assertEqual(result["outcome"], "candidate")
+        self.assertEqual(result["completion_mode"], "automatic-draft")
+        self.assertIn("待验证候选", result["summary"])
+        self.assertEqual(result["sha256"], digest(b"signed"))
+        self.assertEqual(result["build_count"], 1)
+        self.assertIsNone(result["verification"])
+        trace = json.loads((self.root / "draft-out/agent-trace.json").read_text(encoding="utf-8"))
+        self.assertTrue(trace["tools"][-1]["automatic_draft"])
+
+    def test_failed_automatic_build_preserves_resumable_edits(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        calls = []
+
+        def model(_url, _payload, _key, **kwargs):
+            number = len(calls)
+            name = "read_text" if number == 0 else "replace_text"
+            args = ({"path": "AndroidManifest.xml"} if number == 0 else
+                    {"path": "AndroidManifest.xml", "sha256": digest(b"<manifest/>"),
+                     "old": "<manifest/>", "new": "<broken/>"})
+            calls.append(name)
+            kwargs["observe_usage"]({"total_tokens": 10 if number == 0 else 250_000},
+                                     "test-model", None)
+            return {"role": "assistant", "tool_calls": [{"id": str(number),
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent.Session.build", side_effect=RuntimeError("compile failed")),
+              patch("feature_agent._request", side_effect=model)):
+            with self.assertRaisesRegex(ModelToolError, "token 用量达到上限"):
+                run(Path("input.apk"), self.root / "failed-out/candidate.apk", Path("tools"),
+                    36, "source", "增加任意功能",
+                    {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
+        self.assertFalse((self.root / "failed-out/candidate.apk").exists())
+        trace_path = self.root / "failed-out/agent-trace.json"
+        self.assertTrue(resumable_trace(trace_path, "source"))
+        trace = json.loads(trace_path.read_text(encoding="utf-8"))
+        self.assertFalse(trace["tools"][-1]["ok"])
+        self.assertIn("compile failed", trace["tools"][-1]["error"])
+
     def test_device_screenshot_reaches_vision_model_without_entering_tool_trace(self):
         class Tester:
             def capture_screen(self):
