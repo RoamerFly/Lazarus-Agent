@@ -1,0 +1,309 @@
+{
+  "schema": 1,
+  "source_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+  "tested_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+  "target_api": 36,
+  "source_is_tested": true,
+  "row": {
+    "sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+    "build": "hash-matched",
+    "install": "passed",
+    "launch": "passed",
+    "function": "failed",
+    "steps": [
+      {
+        "action": "expect",
+        "value": "Active route: North",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Check the valve position",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "tap",
+        "value": "Open south route",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Active route: South",
+        "status": "failed",
+        "window_observations": [
+          {
+            "target_nodes": 0,
+            "window_owners": {
+              "com.android.launcher3": 22,
+              "com.android.quicksearchbox": 4
+            }
+          }
+        ]
+      }
+    ],
+    "device": {
+      "api": 36,
+      "environment": "private-workbench-device",
+      "install": {
+        "exit": 0,
+        "output": "Performing Streamed Install\r\nSuccess"
+      },
+      "launch": {
+        "exit": 0,
+        "output": "Starting: Intent { cmp=org.ggbond.fieldroutecrash/.RouteActivity }\r\nStatus: ok\r\nLaunchState: COLD\r\nActivity: org.ggbond.fieldroutecrash/.RouteActivity\r\nTotalTime: 652\r\nWaitTime: 653\r\nComplete",
+        "system_warning_dismissed": "DeprecatedTargetSdkVersionDialog",
+        "focused_package": "org.ggbond.fieldroutecrash"
+      },
+      "installed_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+      "abis": [
+        "x86_64"
+      ],
+      "ui": null,
+      "verification": "install-and-launch",
+      "steps": []
+    },
+    "launch_observations": [
+      {
+        "target_nodes": 11
+      }
+    ],
+    "failure": "当前页面未观察到目标应用控件",
+    "runtime_evidence": {
+      "package": "org.ggbond.fieldroutecrash",
+      "scope": "package-pids-only",
+      "log": "--------- beginning of main\r\nI/fieldroutecrash( 1862): Using CollectorTypeCMC GC.\r\nW/fieldroutecrash( 1862): Unexpected CPU variant for x86: x86_64.\r\nW/fieldroutecrash( 1862): Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, alderlake, default\r\nE/fieldroutecrash( 1862): Not starting debugger since process cannot load the jdwp agent.\r\nD/nativeloader( 1862): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok\r\nD/ApplicationLoaders( 1862): Returning zygote-cached class loader: /system/framework/android.test.base.jar\r\nD/ApplicationLoaders( 1862): Returning zygote-cached class loader: /system/framework/org.apache.http.legacy.jar\r\nD/nativeloader( 1862): Configuring clns-9 for other apk /data/app/~~bX1vm7E8gOy9S2TZBA9tfw==/org.ggbond.fieldroutecrash-2W4Onv8DkR0o9r6hknUsnA==/base.apk. target_sdk_version=24, uses_libraries=, library_path=/data/app/~~bX1vm7E8gOy9S2TZBA9tfw==/org.ggbond.fieldroutecrash-2W4Onv8DkR0o9r6hknUsnA==/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/org.ggbond.fieldroutecrash\r\nI/fieldroutecrash( 1862): AssetManager2(0x7a5fc2841cd8) locale list changing from [] to [en-US]\r\nV/GraphicsEnvironment( 1862): Currently set values for:\r\nV/GraphicsEnvironment( 1862):   angle_gl_driver_selection_pkgs=[]\r\nV/GraphicsEnvironment( 1862):   angle_gl_driver_selection_values=[]\r\nV/GraphicsEnvironment( 1862): org.ggbond.fieldroutecrash is not listed in per-application setting\r\nV/GraphicsEnvironment( 1862): ANGLE allowlist from config: \r\nV/GraphicsEnvironment( 1862): org.ggbond.fieldroutecrash is not listed in ANGLE allowlist or settings, returning default\r\nV/GraphicsEnvironment( 1862): Neither updatable production driver nor prerelease driver is supported.\r\n--------- beginning of system\r\nI/DisplayManager( 1862): Choreographer implicitly registered for the refresh rate.\r\nI/fieldroutecrash( 1862): AssetManager2(0x7a5fc283c878) locale list changing from [] to [en-US]\r\nE/ashmem  ( 1862): Pinning is deprecated since Android Q. Please use trim or other methods.\r\nD/DesktopModeFlags( 1862): Toggle override initialized to: OVERRIDE_UNSET\r\nW/HWUI    ( 1862): Unknown dataspace 0\r\nI/EGL_emulation( 1862): Opening libGLESv1_CM_emulation.so\r\nI/EGL_emulation( 1862): Opening libGLESv2_emulation.so\r\nW/HWUI    ( 1862): Failed to initialize 101010-2 format, error = EGL_SUCCESS\r\nD/InsetsController( 1862): hide(ime(), fromIme=false)\r\nI/ImeTracker( 1862): org.ggbond.fieldroutecrash:7b4a1723: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN\r\nD/AndroidRuntime( 1862): Shutting down VM\r\n--------- beginning of crash\r\nE/AndroidRuntime( 1862): FATAL EXCEPTION: main\r\nE/AndroidRuntime( 1862): Process: org.ggbond.fieldroutecrash, PID: 1862\r\nE/AndroidRuntime( 1862): java.lang.ArrayIndexOutOfBoundsException: length=2; index=2\r\nE/AndroidRuntime( 1862): \tat org.ggbond.fieldroutecrash.RouteActivity.showRoute(RouteActivity.java:47)\r\nE/AndroidRuntime( 1862): \tat org.ggbond.fieldroutecrash.RouteActivity.lambda$addRoute$0$org-ggbond-fieldroutecrash-RouteActivity(RouteActivity.java:39)\r\nE/AndroidRuntime( 1862): \tat org.ggbond.fieldroutecrash.RouteActivity$$ExternalSyntheticLambda0.onClick(D8$$SyntheticClass:0)\r\nE/AndroidRuntime( 1862): \tat android.view.View.performClick(View.java:8083)\r\nE/AndroidRuntime( 1862): \tat android.view.View.performClickInternal(View.java:8060)\r\nE/AndroidRuntime( 1862): \tat android.view.View.-$$Nest$mperformClickInternal(Unknown Source:0)\r\nE/AndroidRuntime( 1862): \tat android.view.View$PerformClick.run(View.java:31549)\r\nE/AndroidRuntime( 1862): \tat android.os.Handler.handleCallback(Handler.java:995)\r\nE/AndroidRuntime( 1862): \tat android.os.Handler.dispatchMessage(Handler.java:103)\r\nE/AndroidRuntime( 1862): \tat android.os.Looper.loopOnce(Looper.java:248)\r\nE/AndroidRuntime( 1862): \tat android.os.Looper.loop(Looper.java:338)\r\nE/AndroidRuntime( 1862): \tat android.app.ActivityThread.main(ActivityThread.java:9067)\r\nE/AndroidRuntime( 1862): \tat java.lang.reflect.Method.invoke(Native Method)\r\nE/AndroidRuntime( 1862): \tat com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:593)\r\nE/AndroidRuntime( 1862): \tat com.android.internal.os.ZygoteInit.main(ZygoteInit.java:932)\r\nI/Process ( 1862): Sending signal. PID: 1862 SIG: 9\r\n",
+      "note": "截图、错误提示和日志是待核查证据；未出现日志不代表没有故障。"
+    }
+  }
+}

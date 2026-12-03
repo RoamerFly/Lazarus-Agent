@@ -16,7 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / "tools/f01-runtime-crash-case.json"
-BASELINE = ROOT / "build/f01-runtime-crash-baseline-0643/receipt.json"
+BASELINE = ROOT / "docs/validation/f01-runtime-crash/baseline.json"
 DEFAULT_OUTPUT = ROOT / "build/f01-runtime-crash-flash-0643"
 TOKEN_CAP = 40_000
 

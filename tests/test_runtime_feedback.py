@@ -251,3 +251,49 @@ class RuntimeFeedbackTests(unittest.TestCase):
             self.assertIn("独立验收未全部通过", message["text"])
             self.assertEqual(state["feature_candidates"][state["latest_feature_candidate"]]
                              ["completion_mode"], "automatic-draft")
+
+    def test_needs_input_signed_draft_is_downloadable_and_resumable(self):
+        from fastapi.testclient import TestClient
+        import workbench
+
+        def agent(_source, output, _tools, _api, expected_hash, _request, _config, _progress, **_kwargs):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(b"signed-draft")
+            (output.parent / "agent-trace.json").write_text(json.dumps({
+                "source_sha256": expected_hash, "changes": [],
+                "tools": [{"tool": "read_text", "ok": True,
+                           "arguments": {"path": "smali/example/Screen.smali"},
+                           "result": {"content": "method"}}],
+            }), encoding="utf-8")
+            return {"outcome": "needs_input", "draft": True, "summary": "南线已试，北线待核查",
+                    "sha256": "draft-hash", "api": 36}
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), \
+                patch("agent_acceptance.verify", return_value={"status": "incomplete", "targets": [], "rows": []}), \
+                patch("diagnose.manifest_changes", return_value=[]), \
+                patch.object(workbench, "signing_fingerprints", return_value=[]), \
+                patch.object(workbench, "ready", return_value=False):
+            job = "e" * 32
+            folder = Path(temporary) / job
+            folder.mkdir()
+            (folder / "original.apk").write_bytes(b"original")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready", "events": [],
+                                   "tests": [], "package": {"package": "sample.app", "sha256": "hash"}})
+            client = TestClient(workbench.app, base_url=f"http://127.0.0.1:{workbench.PORT}")
+            route = "/api/jobs/" + job
+            self.assertEqual(client.post(route + "/message", json={"kind": "issue", "text": "南线闪退",
+                                                                   "use_configured_model": True},
+                                         headers={"x-reviver-token": workbench.TOKEN}).status_code, 200)
+            for _ in range(100):
+                state = client.get(route).json()
+                if state["status"] != "running":
+                    break
+                time.sleep(.01)
+            draft = state["latest_feature_candidate"]
+            self.assertEqual(state["last_feature_draft"], draft)
+            self.assertTrue(state["feature_candidates"][draft]["draft"])
+            self.assertEqual(state["messages"][-1]["tone"], "warning")
+            self.assertIn("签名草稿 APK", state["messages"][-1]["text"])
+            self.assertEqual(client.get(route + "/feature-candidates/" + draft).content, b"signed-draft")

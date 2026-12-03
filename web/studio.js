@@ -251,7 +251,7 @@ function renderChat(busy){
   el("versions").replaceChildren();el("feedbackVersion").replaceChildren();
   el("feedbackVersion").dataset.job=job.id;
   if(job.latest_feature_candidate){
-    el("feedbackVersion").add(new Option("最新候选",""));
+    el("feedbackVersion").add(new Option(job.feature_candidates?.[job.latest_feature_candidate]?.draft?"最新草稿":"最新候选",""));
     el("feedbackVersion").add(new Option("原始 APK","original"));
   }else if(!versions.length){
     el("feedbackVersion").add(new Option("原始 APK",""));
@@ -285,7 +285,7 @@ function renderChat(busy){
       const endpoint=m.feature_candidate_id?"/feature-candidates/":"/localized/";
       const filePath=path(endpoint+encodeURIComponent(m.feature_candidate_id||m.localization_id));
       const acceptance=job.feature_candidates?.[m.feature_candidate_id]?.acceptance;
-      link.textContent=acceptance?.status==="behavior-verified"?"下载已验收 APK":"下载候选 APK";
+      link.textContent=acceptance?.status==="behavior-verified"?"下载已验收 APK":job.feature_candidates?.[m.feature_candidate_id]?.draft?"下载草稿 APK":"下载候选 APK";
       link.href=filePath+(acceptance?.status==="behavior-verified"?"/verified":"");
       if(acceptance){
         const scope=document.createElement("div");

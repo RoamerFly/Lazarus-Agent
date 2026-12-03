@@ -450,6 +450,40 @@ class WorkspaceTests(unittest.TestCase):
         trace = json.loads((self.root / "draft-out/agent-trace.json").read_text(encoding="utf-8"))
         self.assertTrue(trace["tools"][-1]["automatic_draft"])
 
+    def test_needs_input_preserves_current_signed_build_as_draft(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        steps = [
+            ("read_text", {"path": "AndroidManifest.xml"}),
+            ("replace_text", {"path": "AndroidManifest.xml", "sha256": digest(b"<manifest/>"),
+                              "old": "<manifest/>", "new": "<modified/>"}),
+            ("build_apk", {}),
+            ("finish", {"outcome": "needs_input", "summary": "南线已试，北线待核查"}),
+        ]
+        calls = []
+
+        def model(_url, _payload, _key, **_kwargs):
+            name, args = steps[len(calls)]
+            calls.append(name)
+            return {"role": "assistant", "tool_calls": [{"id": str(len(calls)),
+                    "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        def build(_source, destination, _api, _tools, _transform):
+            destination.write_bytes(b"signed-draft")
+            return {"source_sha256": "source", "sha256": digest(b"signed-draft")}
+
+        output = self.root / "needs-input/candidate.apk"
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model),
+              patch("feature_agent.build_modified", side_effect=build)):
+            result = run(Path("input.apk"), output, Path("tools"), 36, "source", "修复路线",
+                         {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
+        self.assertEqual(result["outcome"], "needs_input")
+        self.assertTrue(result["draft"])
+        self.assertEqual(result["sha256"], digest(b"signed-draft"))
+        self.assertEqual(output.read_bytes(), b"signed-draft")
+        self.assertEqual(calls, [name for name, _ in steps])
+
     def test_failed_automatic_build_preserves_resumable_edits(self):
         facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
         calls = []

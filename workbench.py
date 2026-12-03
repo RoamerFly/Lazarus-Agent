@@ -372,8 +372,13 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
                             else "反馈已保留，可补充线索后继续修复。")
                 state["messages"][-1].update(text="本轮未生成 APK。" + failure_text[:350] + "\n" + followup,
                                               tone="error")
-        elif result["outcome"] == "candidate":
-            state.pop("last_feature_draft", None)
+        elif result["outcome"] == "candidate" or (result["outcome"] == "needs_input" and
+                                                  result.get("draft") is True and result.get("sha256")):
+            signed_draft = result.get("draft") is True
+            if signed_draft:
+                state["last_feature_draft"] = run_id
+            else:
+                state.pop("last_feature_draft", None)
             from diagnose import manifest_changes
 
             acceptance = verify(source, expected_hash, output, result["sha256"], targets, steps,
@@ -387,20 +392,25 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             result["acceptance"] = acceptance
             state.setdefault("feature_candidates", {})[run_id] = result
             state["latest_feature_candidate"] = run_id
-            level = "已回编并校验签名。"
+            level = ("已保存签名草稿 APK，可下载复测或继续修复。" if signed_draft
+                     else "已回编并校验签名。")
             if acceptance["status"] == "behavior-verified":
                 level += "全部所选系统的指定操作已通过独立验收。"
             elif acceptance["status"] == "launch-verified":
                 level += "全部所选系统已安装启动，尚未指定功能验收步骤。"
             else:
                 level += "独立验收未全部通过，请查看逐系统报告。"
-            explanation = ("自动收尾说明" if result.get("completion_mode") == "automatic-draft"
+            explanation = ("Agent 待核查说明" if signed_draft else
+                           "自动收尾说明" if result.get("completion_mode") == "automatic-draft"
                            else "Agent 说明")
             add_message(state, "assistant", level + "\n\n" + explanation + "：\n" + result["summary"],
                         feature_candidate_id=run_id,
-                        tone="success" if acceptance["status"] == "behavior-verified" else "warning")
+                        tone="success" if acceptance["status"] == "behavior-verified" and not signed_draft else "warning")
         else:
-            add_message(state, "assistant", result["summary"])
+            if resumable_trace(output.parent / "agent-trace.json", expected_hash):
+                state["last_feature_draft"] = run_id
+            add_message(state, "assistant", result["summary"] +
+                        ("\n分析和修改记录已保留，可点击「继续修复」。" if state.get("last_feature_draft") == run_id else ""))
             state.setdefault("agent_analyses", {})[run_id] = result
         state["status"] = "ready"
     except Exception as exc:

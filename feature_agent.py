@@ -416,7 +416,11 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                       "successful_build_count": session.successful_build_count,
                       "resumed_changes": resumed_changes,
                       "completion_mode": session.completion_mode}
-            if session.outcome["outcome"] == "candidate":
+            signed_draft = (session.outcome["outcome"] == "needs_input" and
+                            session.artifact is not None and
+                            session.built_revision == session.workspace.revision and
+                            session.build_report is not None)
+            if session.outcome["outcome"] == "candidate" or signed_draft:
                 with tempfile.TemporaryDirectory(dir=output.parent, prefix="publish-") as temporary:
                     staged = Path(temporary) / "candidate.apk"
                     shutil.copyfile(session.artifact, staged)
@@ -426,7 +430,7 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                 result.update(kind=session.build_report.get("kind", "agent-patch"),
                               sha256=session.build_report["sha256"], candidate=output.name, api=api,
                               build=session.build_report, verification=session.device_report,
-                              changes=session.changes())
+                              changes=session.changes(), draft=bool(signed_draft))
             return result
         finally:
             diff = []

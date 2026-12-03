@@ -1,0 +1,21 @@
+{
+  "source_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+  "trace_sha256": "9488a1b354fef35166f6104d9ebb8d61da2bed2a5abdbcaa1efe5a0771adb0c9",
+  "model": "deepseek-flash",
+  "model_calls": 8,
+  "model_usage": {
+    "prompt_tokens": 44892,
+    "completion_tokens": 858,
+    "total_tokens": 45750
+  },
+  "target_api": 36,
+  "candidate_sha256": "807e53e20a44735a2bf3c75e99fdd78297fc329dab9d879ab22c41751c91696d",
+  "changed_files": [
+    {
+      "path": "smali/org/ggbond/fieldroutecrash/RouteActivity.smali",
+      "before_sha256": "962ea40445f6b1a5df8a197d748c9cd7de38d6054a42783f93fe90104372f4f1",
+      "after_sha256": "88bfcfb3958b29b5267f4663bb002248b2701fded1e4f43889191caf61cd73c5"
+    }
+  ],
+  "verification": "build-and-signature-only; run independent device check next"
+}

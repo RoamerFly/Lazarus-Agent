@@ -1,0 +1,967 @@
+{
+  "schema": 1,
+  "source_sha256": "ac4b1d55ccc5aa27b07b88f4b7b028fcf1027e802760b1d45317f927c8a27d35",
+  "tested_sha256": "807e53e20a44735a2bf3c75e99fdd78297fc329dab9d879ab22c41751c91696d",
+  "target_api": 36,
+  "source_is_tested": false,
+  "row": {
+    "sha256": "807e53e20a44735a2bf3c75e99fdd78297fc329dab9d879ab22c41751c91696d",
+    "build": "hash-matched",
+    "install": "passed",
+    "launch": "passed",
+    "function": "passed",
+    "steps": [
+      {
+        "action": "expect",
+        "value": "Active route: North",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Check the valve position",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "tap",
+        "value": "Open south route",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Active route: South",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Active route: South",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: South",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Inspect the pump seal",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: South",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "tap",
+        "value": "Open north route",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: South",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Active route: North",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Check the valve position",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "cold_start",
+        "status": "passed",
+        "launch_observations": [
+          {
+            "target_nodes": 0,
+            "window_owners": {
+              "android": 15
+            },
+            "system_dialog": "legacy-target-notice",
+            "dialog_action": "acknowledge"
+          },
+          {
+            "target_nodes": 11
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Active route: North",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "tap",
+        "value": "Open south route",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: North",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Check the valve position",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      },
+      {
+        "action": "expect",
+        "value": "Inspect the pump seal",
+        "status": "passed",
+        "matches": [
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          }
+        ],
+        "match_count": 1,
+        "observed": [
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1280]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,0][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/content",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[0,36][720,1208]"
+          },
+          {
+            "text": "Field route sheet",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,60][696,104]"
+          },
+          {
+            "text": "Open north route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,104][696,176]"
+          },
+          {
+            "text": "Open south route",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,176][696,248]"
+          },
+          {
+            "text": "Active route: South",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,248][696,277]"
+          },
+          {
+            "text": "Inspect the pump seal",
+            "content-desc": "",
+            "resource-id": "",
+            "bounds": "[24,277][696,306]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/statusBarBackground",
+            "bounds": "[0,0][720,36]"
+          },
+          {
+            "text": "",
+            "content-desc": "",
+            "resource-id": "android:id/navigationBarBackground",
+            "bounds": "[0,1208][720,1280]"
+          }
+        ]
+      }
+    ],
+    "device": {
+      "api": 36,
+      "environment": "private-workbench-device",
+      "install": {
+        "exit": 0,
+        "output": "Performing Streamed Install\r\nSuccess"
+      },
+      "launch": {
+        "exit": 0,
+        "output": "Starting: Intent { cmp=org.ggbond.fieldroutecrash/.RouteActivity }\r\nStatus: ok\r\nLaunchState: COLD\r\nActivity: org.ggbond.fieldroutecrash/.RouteActivity\r\nTotalTime: 671\r\nWaitTime: 688\r\nComplete",
+        "system_warning_dismissed": "DeprecatedTargetSdkVersionDialog",
+        "focused_package": "org.ggbond.fieldroutecrash"
+      },
+      "installed_sha256": "807e53e20a44735a2bf3c75e99fdd78297fc329dab9d879ab22c41751c91696d",
+      "abis": [
+        "x86_64"
+      ],
+      "ui": null,
+      "verification": "install-and-launch",
+      "steps": []
+    },
+    "launch_observations": [
+      {
+        "target_nodes": 11
+      }
+    ],
+    "runtime_evidence": {
+      "package": "org.ggbond.fieldroutecrash",
+      "scope": "package-pids-only",
+      "log": "--------- beginning of main\r\nI/fieldroutecrash( 2546): Using CollectorTypeCMC GC.\r\nW/fieldroutecrash( 2546): Unexpected CPU variant for x86: x86_64.\r\nW/fieldroutecrash( 2546): Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, goldmont-without-sha-xsaves, tremont, kabylake, alderlake, default\r\nE/fieldroutecrash( 2546): Not starting debugger since process cannot load the jdwp agent.\r\nD/nativeloader( 2546): Load libframework-connectivity-tiramisu-jni.so using APEX ns com_android_tethering for caller /apex/com.android.tethering/javalib/framework-connectivity-t.jar: ok\r\nD/ApplicationLoaders( 2546): Returning zygote-cached class loader: /system/framework/android.test.base.jar\r\nD/ApplicationLoaders( 2546): Returning zygote-cached class loader: /system/framework/org.apache.http.legacy.jar\r\nD/nativeloader( 2546): Configuring clns-9 for other apk /data/app/~~-qWUZV6BHiQzmmVPCyQXYg==/org.ggbond.fieldroutecrash-p48LA58FioL55iAbNiEbuA==/base.apk. target_sdk_version=24, uses_libraries=, library_path=/data/app/~~-qWUZV6BHiQzmmVPCyQXYg==/org.ggbond.fieldroutecrash-p48LA58FioL55iAbNiEbuA==/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/org.ggbond.fieldroutecrash\r\nI/fieldroutecrash( 2546): AssetManager2(0x702f70b9deb8) locale list changing from [] to [en-US]\r\nV/GraphicsEnvironment( 2546): Currently set values for:\r\nV/GraphicsEnvironment( 2546):   angle_gl_driver_selection_pkgs=[]\r\nV/GraphicsEnvironment( 2546):   angle_gl_driver_selection_values=[]\r\nV/GraphicsEnvironment( 2546): org.ggbond.fieldroutecrash is not listed in per-application setting\r\nV/GraphicsEnvironment( 2546): ANGLE allowlist from config: \r\nV/GraphicsEnvironment( 2546): org.ggbond.fieldroutecrash is not listed in ANGLE allowlist or settings, returning default\r\nV/GraphicsEnvironment( 2546): Neither updatable production driver nor prerelease driver is supported.\r\n--------- beginning of system\r\nI/DisplayManager( 2546): Choreographer implicitly registered for the refresh rate.\r\nI/fieldroutecrash( 2546): AssetManager2(0x702f70b9d878) locale list changing from [] to [en-US]\r\nI/EGL_emulation( 2546): Opening libGLESv1_CM_emulation.so\r\nI/EGL_emulation( 2546): Opening libGLESv2_emulation.so\r\nE/ashmem  ( 2546): Pinning is deprecated since Android Q. Please use trim or other methods.\r\nW/HWUI    ( 2546): Failed to initialize 101010-2 format, error = EGL_SUCCESS\r\nD/DesktopModeFlags( 2546): Toggle override initialized to: OVERRIDE_UNSET\r\nW/HWUI    ( 2546): Unknown dataspace 0\r\nD/InsetsController( 2546): hide(ime(), fromIme=false)\r\nI/ImeTracker( 2546): org.ggbond.fieldroutecrash:225074ba: onCancelled at PHASE_CLIENT_ALREADY_HIDDEN\r\n",
+      "note": "截图、错误提示和日志是待核查证据；未出现日志不代表没有故障。"
+    }
+  }
+}
