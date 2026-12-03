@@ -185,6 +185,8 @@ def main():
     parser.add_argument("--key-file", type=Path,
                         help="Run only the second round with real DeepSeek Flash")
     parser.add_argument("--token-cap", type=int, default=25_000)
+    parser.add_argument("--exe-sha256", default=EXE_SHA256,
+                        help="Freeze a different released EXE without altering historical defaults")
     args = parser.parse_args()
     out = args.out.resolve()
     if not 10_000 <= args.token_cap <= 45_000:
@@ -198,7 +200,7 @@ def main():
             raise RuntimeError("Commit test protocol before one-time live feedback trial")
     if not out.is_relative_to((ROOT / "build").resolve()) or out.exists():
         raise ValueError("Use a fresh ignored build directory")
-    if sha(EXE) != EXE_SHA256 or sha(SOURCE) != SOURCE_SHA256:
+    if sha(EXE) != args.exe_sha256 or sha(SOURCE) != SOURCE_SHA256:
         raise ValueError("Frozen EXE or self-owned fixture changed")
     if subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15).stdout.strip() != b"List of devices attached":
         raise RuntimeError("Start with no connected device")
@@ -231,7 +233,7 @@ def main():
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL,
                                creationflags=subprocess.CREATE_NO_WINDOW)
-    receipt = {"exe_sha256": EXE_SHA256, "source_sha256": SOURCE_SHA256,
+    receipt = {"exe_sha256": args.exe_sha256, "source_sha256": SOURCE_SHA256,
                "model": "deepseek-flash-second-round" if live_key else "local-scripted-feedback-stub",
                "real_model_calls": 0,
                "freeze_commit": subprocess.check_output(["git", "rev-parse", "HEAD"],
