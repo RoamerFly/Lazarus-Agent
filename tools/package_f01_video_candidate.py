@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import zipfile
+from pathlib import PurePosixPath
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,9 +49,12 @@ def inspect_video(video):
             "duration_seconds": duration, "size_bytes": video.stat().st_size}
 
 
-def package(video, output):
+def package(video, output, archive_name="重邮GGBond-F01-Android16设备对照.mp4"):
     if video.suffix.lower() != ".mp4" or not video.is_file():
         raise ValueError("Expected an existing MP4 video")
+    if (not archive_name.endswith(".mp4") or PurePosixPath(archive_name).name != archive_name
+            or "\\" in archive_name or ":" in archive_name or archive_name in {".", ".."}):
+        raise ValueError("Video archive name must be a safe MP4 basename")
     if output.exists() or output.with_suffix(".json").exists():
         raise FileExistsError("保留已生成的视频候选；请改用新输出路径")
     inspected = inspect_video(video)
@@ -60,9 +64,9 @@ def package(video, output):
         raise ValueError("Video is not an MP4 file")
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
-        archive.write(video, arcname="重邮GGBond-F01-Android16设备对照.mp4")
+        archive.write(video, arcname=archive_name)
     with zipfile.ZipFile(output) as archive:
-        if archive.testzip() is not None or archive.namelist() != ["重邮GGBond-F01-Android16设备对照.mp4"]:
+        if archive.testzip() is not None or archive.namelist() != [archive_name]:
             raise ValueError("Optional video ZIP did not verify")
         if hashlib.sha256(archive.read(archive.namelist()[0])).hexdigest() != digest(video):
             raise ValueError("Optional video ZIP changed the video bytes")
@@ -70,7 +74,7 @@ def package(video, output):
                 "video_sha256": digest(video), "zip_sha256": digest(output),
                 "zip_size_bytes": output.stat().st_size,
                 "video_technical_check": inspected,
-                "video_source": str(video), "video_archive_name": "重邮GGBond-F01-Android16设备对照.mp4"}
+                "video_source": str(video), "video_archive_name": archive_name}
     output.with_suffix(".json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
     print(json.dumps(manifest, ensure_ascii=False))
@@ -80,5 +84,6 @@ if __name__ == "__main__":
     cli = ArgumentParser(description=__doc__)
     cli.add_argument("--video", type=Path, default=DEFAULT_VIDEO)
     cli.add_argument("--output", type=Path)
+    cli.add_argument("--archive-name", default="重邮GGBond-F01-Android16设备对照.mp4")
     args = cli.parse_args()
-    package(args.video, args.output or default_output(args.video))
+    package(args.video, args.output or default_output(args.video), args.archive_name)
