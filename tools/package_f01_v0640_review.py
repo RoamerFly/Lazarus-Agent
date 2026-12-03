@@ -119,24 +119,30 @@ def build() -> dict:
         raise RuntimeError("Commit and push the source before freezing the review ZIP")
     summary = verify_evidence()
     commit, source, source_count = filtered_source()
-    output = OUT / f"Lazarus-Agent-F01-review-v0.6.40-{commit[:12]}.zip"
+    output = OUT / f"Lazarus-Agent-F01-review-v0.6.40-r2-{commit[:12]}.zip"
     if output.exists():
         raise FileExistsError(output)
-    note = ("# F01 v0.6.40 技术复核附件\n\n"
+    note = ("# F01 v0.6.40 技术复核附件 r2\n\n"
             f"源码提交：{commit}\n公开 Windows ZIP SHA-256：{EXPECTED[PUBLIC_ZIP]}\n"
             f"EXE SHA-256：{EXPECTED[EXE]}\n\n"
-            "本包提供同版四页支撑方案、过滤后的源码、自有计时器三份 APK、"
-            "真实 Flash 工具动作摘要及 Android 16 x86_64 独立重装记录。"
-            "完整模型轨迹只在本机留存，摘要记录其 SHA-256；本包不含模型密钥、"
-            "第三方 APK、个人材料、Android SDK 或 Windows EXE。"
-            "公开程序请从 v0.6.40 RC1 Release 另行获取。\n\n"
-            "首轮候选安装与启动通过，但英文计次未达需求；截图反馈后模型构建的候选"
-            "经独立四步设备验收通过。此结论只覆盖一个自有小样本，不能声称任意 APK、"
-            "ARM64 真机或空环境电脑首次下载均通过。"
+            "本包提供四页方案、过滤后的源码、自有计时器三份 APK、真实 Flash 工具动作摘要、"
+            "Android 16 x86_64 独立重装回执与设备截图。先用 SHA256SUMS.txt 核对包内文件，"
+            "再看方案 PDF 与证据目录。公开 Windows 程序请从 v0.6.40 RC1 Release 另行下载，"
+            "本包不含 EXE、Android SDK、第三方 APK、个人材料或模型密钥。\n\n"
+            "在专用 Android 16 x86_64 模拟器中，先安装示例/自有茶水计时器-首轮失败候选.apk，"
+            "启动后点击‘开始计时’：仍会显示英文 Brew 1 started。卸载包名 org.ggbond.teatimer，"
+            "再安装示例/自有茶水计时器-Flash反馈候选.apk，连续点击‘开始计时’两次，"
+            "应依次看到‘第1次计时已启动’和‘第2次计时已启动’。"
+            "证据/Android16-独立重装回执.json 记录同一对 APK 的安装哈希、基线失败及最终四步通过；"
+            "截图/第二次计时.png 对应第二次点击。不要在有个人数据的手机上卸载同包名应用。\n\n"
+            "首轮候选由本地固定协议桩有意保留功能缺陷，不能算作模型首次失败。"
+            "第二轮由 DeepSeek Flash 根据设备截图与文字反馈自行调用工具，9 次真实响应、"
+            "42,462 tokens、12 次成功工具动作和 1 次构建；完整模型轨迹只在本机留存，"
+            "证据/真实Flash工具动作摘要.json 记录其 SHA-256。"
+            "这只覆盖一个自有小样本，不证明任意 APK、ARM64 真机或空环境电脑首次下载均通过。"
             "本包不是官网必填的 F01 申报书压缩包；官方 DOCX 仍须另行取得。\n")
     files = {
         "评审说明.md": note.encode("utf-8"),
-        "初赛复核说明.md": (ROOT / "初赛复核说明.md").read_bytes(),
         "F01-当前源码.zip": source,
         "方案/Lazarus-Agent-F01-proposal-v0.6.40-r2.pdf": PDF.read_bytes(),
         "示例/自有茶水计时器-原包.apk": ORIGINAL.read_bytes(),
