@@ -9,7 +9,8 @@ import socket
 import subprocess
 import sys
 import time
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,6 +102,29 @@ def check(archive: Path, extract_to: Path, port: int, receipt: Path, smoke_servi
                 raise RuntimeError("Unexpected workbench protocol")
             result["service_ready"] = True
             result["api36_ready_before_download"] = bool(config.get("targets", {}).get("36"))
+            with urlopen(f"http://127.0.0.1:{port}/api/runtime", timeout=15) as response:
+                runtime = json.load(response)
+            target = runtime.get("targets", {}).get("36", {})
+            if runtime.get("terms_accepted") is not False or target.get("ready") is not False:
+                raise RuntimeError("Fresh public package unexpectedly has a prepared runtime or prior consent")
+            if not target.get("networkRequired") or "system-image" not in target.get("missing", []):
+                raise RuntimeError("Fresh public package did not report missing Android components")
+            request = Request(f"http://127.0.0.1:{port}/api/runtime/prepare",
+                              data=b'{"targets":[36],"accept_terms":false}',
+                              headers={"Content-Type": "application/json",
+                                       "X-Reviver-Token": config["token"]}, method="POST")
+            try:
+                with urlopen(request, timeout=15):
+                    raise RuntimeError("Runtime preparation started without consent")
+            except HTTPError as error:
+                if error.code != 400:
+                    raise RuntimeError(f"Unexpected no-consent response: HTTP {error.code}") from error
+            runtime_root = Path(target["runtime"])
+            if (runtime_root.parent / "runtime-prepare.json").exists() or (runtime_root / "downloads").exists():
+                raise RuntimeError("No-consent request created runtime state or downloads")
+            result["runtime_api_ready"] = True
+            result["api36_missing_components"] = target["missing"]
+            result["download_requires_consent"] = True
         finally:
             if process.poll() is None:
                 subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
