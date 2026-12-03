@@ -50,6 +50,12 @@ def main():
         receipt["install_run"] = test
         assert test["install"]["exit"] == 0 and test["launch"]["exit"] == 0
         assert test["launch"]["focused_package"] == facts["package"]
+        paths = shell(serial, "pm", "path", facts["package"]).splitlines()
+        if len(paths) != 1 or not re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", paths[0]):
+            raise RuntimeError("Installed APK path was not uniquely identified")
+        receipt["installed_sha256"] = shell(serial, "sha256sum", "'" + paths[0][8:] + "'", timeout=120).split()[0]
+        if receipt["installed_sha256"] != receipt["apk_sha256"]:
+            raise RuntimeError("Installed bytes differ from exported APK")
         capture(serial, "01-sensor-list.png")
         tap = adb(serial, "shell", "input", "tap", "200", "130")
         assert tap.returncode == 0
