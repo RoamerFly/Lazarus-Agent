@@ -119,7 +119,7 @@ def build() -> dict:
         raise RuntimeError("Commit and push the source before freezing the review ZIP")
     summary = verify_evidence()
     commit, source, source_count = filtered_source()
-    output = OUT / f"Lazarus-Agent-F01-review-v0.6.40-r2-{commit[:12]}.zip"
+    output = OUT / "Lazarus-Agent-F01-review-v0.6.40-r2.zip"
     if output.exists():
         raise FileExistsError(output)
     note = ("# F01 v0.6.40 技术复核附件 r2\n\n"
