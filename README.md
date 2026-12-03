@@ -1,6 +1,6 @@
 # Lazarus Agent
 
-F01 参赛复核请从[当前版交付索引](docs/F01-v0.6.37-当前版交付索引.md)选择 Windows 程序和同版方案；页面同时列出哈希、设备范围及尚待完成的正式提交项。旧版演示和技术附件单独标为历史证据。
+F01 参赛复核请从[当前版交付索引](docs/F01-v0.6.38-当前版交付索引.md)选择 Windows 程序和同版方案；页面同时列出哈希、设备范围及尚待完成的正式提交项。旧版演示和技术附件单独标为历史证据。
 
 Windows 桌面版「遗留软件复活智能体」。导入旧 APK，选择 Android 14、15 或 16，在隔离模拟器中安装、运行并验证修复结果。复测问题、截图、可重复操作和独立 APK 版本保存在本机。
 
@@ -26,7 +26,7 @@ Windows 桌面版「遗留软件复活智能体」。导入旧 APK，选择 Andr
 
 下载验收报告后，可按[运行指南](运行指南.md#复测已生成的候选)使用桌面程序执行离线复测。复测使用报告里的步骤，核对基准 APK 和候选 APK 的文件哈希，再在专用设备安装运行。
 
-当前 v0.6.37 [Windows 试用预发布版](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.37-rc1)提供 `Lazarus-Agent-windows-x64-online-v0.6.37.zip`。解压整个 ZIP 后双击其中的 `Lazarus-Agent.exe`；包内带固定版 WebView2 和独立桌面窗口，无需预装 Python。重复启动会激活已有窗口。首次修复或启动模拟器时，在“运行环境”查看缺少的 Android SDK、Java、Apktool 和目标系统镜像；阅读并同意发布方条款后按需下载。首次下载需要网络和可写磁盘空间，模拟器还需要 CPU 虚拟化与 Windows 加速支持。启动后点击“修复记录”可恢复历史任务。
+当前 v0.6.38 [Windows 试用预发布版](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.38-rc1)提供 `Lazarus-Agent-windows-x64-online-v0.6.38.zip`。解压整个 ZIP 后双击其中的 `Lazarus-Agent.exe`；包内带固定版 WebView2 和独立桌面窗口，无需预装 Python。重复启动会激活已有窗口。首次修复或启动模拟器时，在“运行环境”查看缺少的 Android SDK、Java、Apktool 和目标系统镜像；阅读并同意发布方条款后按需下载。首次下载需要网络和可写磁盘空间，模拟器还需要 CPU 虚拟化与 Windows 加速支持。启动后点击“修复记录”可恢复历史任务。
 
 默认任务目录为 `%LOCALAPPDATA%\Lazarus-Agent\data\jobs`；解压包中的 `portable.flag` 会使任务数据写入程序同级目录。高级用户可通过 `LAZARUS_STORAGE_ROOT` 指定独立存储位置，通过 `REVIVER_SDK`、`REVIVER_BUILD_TOOLS`、`REVIVER_LAB` 指定已准备的 Android 环境。默认本地端口为 8767，可用 `REVIVER_PORT` 调整。初次使用前见[运行指南](运行指南.md)。
 
