@@ -59,11 +59,35 @@ def adb(*args, timeout=45):
     return command(ADB, "-s", SERIAL, *args, timeout=timeout)
 
 
-def nodes():
+def all_nodes():
     adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=40)
     tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml", timeout=30))
-    return [element.attrib for element in tree.iter("node")
-            if element.attrib.get("package") == PACKAGE]
+    return [element.attrib for element in tree.iter("node")]
+
+
+def nodes():
+    return [node for node in all_nodes() if node.get("package") == PACKAGE]
+
+
+def dismiss_legacy_warning():
+    visible = all_nodes()
+    warning = any(node.get("package") == "android" and
+                  node.get("text", "").startswith("This app was built for an older version of Android.")
+                  for node in visible)
+    if not warning:
+        return False
+    buttons = [node for node in visible if node.get("package") == "android"
+               and node.get("resource-id") == "android:id/button1"
+               and node.get("text") == "OK"]
+    if len(buttons) != 1:
+        raise RuntimeError("Legacy warning lacks a unique OK button")
+    bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", buttons[0]["bounds"])
+    if not bounds:
+        raise RuntimeError("Legacy warning button bounds are invalid")
+    x1, y1, x2, y2 = map(int, bounds.groups())
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    print("Dismissed Android legacy-version warning", flush=True)
+    return True
 
 
 def app_texts():
@@ -86,6 +110,9 @@ def wait_for_text(value, *, present=True, seconds=18):
     last = []
     while time.monotonic() < deadline:
         try:
+            if dismiss_legacy_warning():
+                time.sleep(.5)
+                continue
             last = app_texts()
         except (RuntimeError, ET.ParseError):
             time.sleep(.6)
