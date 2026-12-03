@@ -6,6 +6,7 @@ The video is device footage with labels, not a recording of model tool calls.
 from __future__ import annotations
 
 import hashlib
+import argparse
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ EXPECTED = {BASE: "45e6c82a116db5ed84a7906e3ecd53a6c68ab0da30d2594459751e3c0d791
 EXE = ROOT / "dist/Lazarus-Agent.exe"
 EXE_SHA = "fbff97cf112622dd58fba81c675c123e52de75b58aea5749bfc1310e360eddbe"
 LAB = ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"
-OUT = ROOT / "build/f01-v0638-sensor-device-video"
+OUT = ROOT / "build/f01-v0638-sensor-device-video-r2"
 VIDEO = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-v0638-同版设备对照.mp4"
 WINDOWS_NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -165,7 +166,7 @@ Dialogue: 0,0:00:10.00,0:00:16.00,Stage,,0,0,0,,强制结束并冷启动：左�
                "color=c=0x102831:s=1600x900:r=25:d=16[bg];"
                "[bg][left]overlay=250:60:shortest=1[one];"
                "[one][right]overlay=900:60:shortest=1[two];"
-               "[two]ass=build/f01-v0638-sensor-device-video/labels.ass[v]")
+               "[two]ass=build/f01-v0638-sensor-device-video-r2/labels.ass[v]")
     command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
             "-i", OUT / "baseline.mp4", "-i", OUT / "candidate.mp4",
             "-f", "lavfi", "-t", "16", "-i", "anullsrc=r=48000:cl=stereo",
@@ -186,6 +187,9 @@ Dialogue: 0,0:00:10.00,0:00:16.00,Stage,,0,0,0,,强制结束并冷启动：左�
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reuse-dedicated-emulator", action="store_true")
+    args = parser.parse_args()
     if OUT.exists() or VIDEO.exists() or sha(EXE) != EXE_SHA:
         raise RuntimeError("Frozen EXE or fresh output requirement failed")
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
@@ -193,23 +197,34 @@ def main():
     for apk, expected in EXPECTED.items():
         if not apk.is_file() or sha(apk) != expected:
             raise RuntimeError("Frozen APK changed: " + str(apk))
-    if command(ADB, "devices").strip() != "List of devices attached":
-        raise RuntimeError("ADB already has a device; refusing to operate it")
+    devices = command(ADB, "devices").strip()
+    expected_devices = ("List of devices attached\nemulator-5578\tdevice"
+                        if args.reuse_dedicated_emulator else "List of devices attached")
+    if devices != expected_devices:
+        raise RuntimeError(f"Unexpected ADB device inventory: {devices!r}")
     OUT.mkdir(parents=True)
     env = os.environ.copy()
     safe_temp = Path("E:/Lazarus-Agent-build-tmp")
     safe_temp.mkdir(exist_ok=True)
     env.update(TEMP=str(safe_temp), TMP=str(safe_temp), REVIVER_TOOL_TEMP=str(safe_temp))
-    started = False
+    started = args.reuse_dedicated_emulator
     receipt = {"schema": 1, "role": "actual-emulator-footage; no-model-call-or-workbench-recording",
                "exe_sha256": EXE_SHA, "serial": SERIAL, "avd": AVD, "target_api": 36,
                "baseline_sha256": EXPECTED[BASE], "candidate_sha256": EXPECTED[CANDIDATE]}
     try:
-        command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                ROOT / "tools/start_lab.ps1", "-Api", "36", "-Name", AVD,
-                "-Port", "5578", "-Sdk", ROOT / "dist/env/android-sdk",
-                "-Lab", LAB, "-ResetBench", timeout=75, env=env)
-        started = True
+        if not args.reuse_dedicated_emulator:
+            # A background emulator can inherit a captured pipe from PowerShell.
+            # Do not wait for that pipe's EOF after the starter process exits.
+            subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                            "-File", str(ROOT / "tools/start_lab.ps1"), "-Api", "36",
+                            "-Name", AVD, "-Port", "5578",
+                            "-Sdk", str(ROOT / "dist/env/android-sdk"),
+                            "-Lab", str(LAB), "-ResetBench"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=75, env=env, check=True,
+                           creationflags=WINDOWS_NO_CONSOLE)
+            started = True
+        print("Dedicated emulator started or safely reused", flush=True)
         deadline = time.monotonic() + 240
         while time.monotonic() < deadline:
             if adb("shell", "getprop", "sys.boot_completed", timeout=12).strip() == "1":
@@ -222,12 +237,15 @@ def main():
         abi = adb("shell", "getprop", "ro.product.cpu.abi").strip()
         if avd_name != AVD or api != "36" or abi != "x86_64":
             raise RuntimeError(f"Unexpected emulator identity: {avd_name}, {api}, {abi}")
+        print(f"Emulator identity confirmed: {avd_name}, API {api}, {abi}", flush=True)
         receipt.update(api=int(api), abi=abi)
         adb("shell", "input", "keyevent", "82")
         receipt["baseline"] = capture("baseline", BASE, False)
+        print("Baseline capture passed", flush=True)
         if adb("uninstall", PACKAGE).strip().splitlines()[-1] != "Success":
             raise RuntimeError("Could not clear baseline from dedicated emulator")
         receipt["candidate"] = capture("candidate", CANDIDATE, True)
+        print("Candidate capture passed", flush=True)
         receipt["video"] = compose()
         print(json.dumps({"video": receipt["video"],
                           "baseline_restored": receipt["baseline"]["restored_detail"],
