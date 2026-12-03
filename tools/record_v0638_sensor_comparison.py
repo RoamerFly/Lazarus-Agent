@@ -197,7 +197,7 @@ def main():
     for apk, expected in EXPECTED.items():
         if not apk.is_file() or sha(apk) != expected:
             raise RuntimeError("Frozen APK changed: " + str(apk))
-    devices = command(ADB, "devices").strip()
+    devices = command(ADB, "devices").replace("\r\n", "\n").strip()
     expected_devices = ("List of devices attached\nemulator-5578\tdevice"
                         if args.reuse_dedicated_emulator else "List of devices attached")
     if devices != expected_devices:
