@@ -69,7 +69,7 @@ def tool_definitions(device_available, web_available=False, vision_available=Fal
         _tool("create_text_file", "在 APK 的资源、assets 或 smali 目录新增文本文件",
               {"path": STRING, "content": STRING}),
         _tool("restore_file", "撤销一个文件在本轮的全部修改", {"path": STRING}),
-        _tool("build_apk", "回编、对齐并签名当前修改。构建错误会返回，可继续修改重试", {}),
+        _tool("build_apk", "回编、对齐并签名当前修改。无有效修改不会消耗构建次数；与本轮已签名候选完全相同的修改可复用", {}),
         _tool("localize_resources", "使用现有批量简体中文工具处理 APK 资源、游戏语言表、字体及图片并构建签名候选。仅当当前没有未提交的文件修改时可用", {}),
         _tool("finish", "结束本轮，说明结论、已做修改、验证和具体阻碍。候选必须与当前修改一致",
               {"outcome": {"type": "string", "enum": ["candidate", "analysis", "needs_input", "blocked"]},
@@ -241,6 +241,17 @@ class Session:
             dir=self.output.parent, prefix=f"build-{self.build_count}-")))
 
     def build(self):
+        changes = self.changes()
+        if not changes:
+            raise ValueError("当前没有有效文件修改，请先编辑代码或资源")
+        identity = self.change_identity(changes)
+        saved = self.successful_builds.get(identity)
+        if saved is not None:
+            candidate, report = saved
+            if candidate.is_file() and digest_file(candidate) == report.get("sha256"):
+                self.device_report = None
+                return {**self.built(candidate, report, reusable=True), "reused": True}
+            self.successful_builds.pop(identity, None)
         attempt = self.start_build()
         edited = attempt / "edited.apk"
         report = build_modified(self.source, edited, self.api, self.tools, self.workspace.copy_changes)

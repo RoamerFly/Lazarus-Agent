@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory)][int]$Port,
+    [int]$Port = 0,
     [Parameter(Mandatory)][string]$Storage,
     [Parameter(Mandatory)][string]$Receipt
 )
@@ -10,8 +10,17 @@ $storagePath = [IO.Path]::GetFullPath((Join-Path $root $Storage))
 $receiptPath = [IO.Path]::GetFullPath((Join-Path $root $Receipt))
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'EXE missing' }
 if (Test-Path -LiteralPath $storagePath) { throw 'Isolated storage already exists; choose a new path' }
-if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
-    throw "Port $Port is already in use"
+$probe = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,
+                                  [Net.Sockets.SocketType]::Stream,
+                                  [Net.Sockets.ProtocolType]::Tcp)
+try {
+    $probe.ExclusiveAddressUse = $true
+    $probe.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, $Port))
+    if ($Port -eq 0) { $Port = ([Net.IPEndPoint]$probe.LocalEndPoint).Port }
+} catch {
+    throw "Port $Port cannot bind to loopback: $($_.Exception.Message)"
+} finally {
+    $probe.Dispose()
 }
 New-Item -ItemType Directory -Path $storagePath -Force | Out-Null
 New-Item -ItemType Directory -Path (Split-Path -Parent $receiptPath) -Force | Out-Null

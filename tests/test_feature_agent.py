@@ -908,6 +908,41 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(session.build_count, 2)
             self.assertIsNone(session.device_report)
 
+    def test_build_rejects_no_change_without_spending_quota_and_reuses_exact_candidate(self):
+        session = Session(self.root, Path("source.apk"), self.root/"candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        with session.stack:
+            with self.assertRaisesRegex(ValueError, "没有有效文件修改"):
+                session.build()
+            self.assertEqual(session.build_count, 0)
+
+            path = "AndroidManifest.xml"
+            read = session.workspace.read_text(path)
+            session.workspace.replace_text(path, read["sha256"], "<manifest/>", "<verified/>")
+            artifact = session.start_build() / "verified.apk"
+            artifact.write_bytes(b"signed")
+            report = {"sha256": digest(b"signed")}
+            session.built(artifact, report, reusable=True)
+            session.device_report = {"installed_sha256": report["sha256"]}
+
+            read = session.workspace.read_text(path)
+            session.workspace.replace_text(path, read["sha256"], "<verified/>", "<invalid/>")
+            read = session.workspace.read_text(path)
+            session.workspace.replace_text(path, read["sha256"], "<invalid/>", "<verified/>")
+            result = session.build()
+            self.assertTrue(result["reused"])
+            self.assertEqual(result["sha256"], report["sha256"])
+            self.assertEqual(session.artifact, artifact)
+            self.assertEqual(session.build_count, 1)
+            self.assertIsNone(session.device_report)
+
+            session.build_count = 4
+            self.assertTrue(session.build()["reused"])
+            self.assertEqual(session.build_count, 4)
+            artifact.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "构建次数已用完"):
+                session.build()
+
     def test_build_failure_is_returned_to_model_for_repair(self):
         def call(name, **args):
             return {"role": "assistant", "reasoning_content": "provider-continuation",

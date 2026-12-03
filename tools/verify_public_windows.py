@@ -32,6 +32,15 @@ def isolated_environment(folder: Path, port: int) -> dict[str, str]:
 
 
 def check(archive: Path, extract_to: Path, port: int, receipt: Path, smoke_service: bool) -> dict:
+    if smoke_service:
+        if type(port) is not int or not 0 <= port <= 65535:
+            raise ValueError("Invalid isolated service port")
+        with socket.socket() as probe:
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                probe.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+            probe.bind(("127.0.0.1", port))
+            port = probe.getsockname()[1]
     archive = archive.resolve(strict=True)
     extract_to = extract_to.resolve(strict=False)
     receipt = receipt.resolve(strict=False)
@@ -111,7 +120,8 @@ def main() -> None:
     parser.add_argument("archive", type=Path)
     parser.add_argument("--extract-to", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
-    parser.add_argument("--port", type=int, default=18899)
+    parser.add_argument("--port", type=int, default=0,
+                        help="0 selects an OS-assigned loopback port for the smoke test")
     parser.add_argument("--smoke-service", action="store_true")
     args = parser.parse_args()
     print(json.dumps(check(args.archive, args.extract_to, args.port,

@@ -4,7 +4,6 @@ import json
 import logging
 import os
 from pathlib import Path
-import socket
 import sys
 import tempfile
 import threading
@@ -13,6 +12,7 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 from app_version import APP_NAME, APP_VERSION
+from desktop_ports import bind_service
 from storage_paths import configure_environment
 
 # Must run before importing workbench/reviver: those legacy modules read their
@@ -169,21 +169,18 @@ def main():
             os.environ.setdefault("REVIVER_GAME_REFERENCES", str(refs))
             break
     port = int(os.environ.get("REVIVER_PORT", "8767"))
-    url = f"http://127.0.0.1:{port}"
     mutex = claim_desktop()
     if mutex is None:
         return
     server = None
     service = None
-    sock = socket.socket()
+    sock = None
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        try:
-            sock.bind(("127.0.0.1", port))
-        except OSError:
-            if not existing_app(url):
-                raise RuntimeError(f"本地端口 {port} 已被占用，请退出旧工作台后重试。")
-        else:
+        sock, port, owns_service = bind_service(
+            port, explicit="REVIVER_PORT" in os.environ, existing_app=existing_app)
+        url = f"http://127.0.0.1:{port}"
+        if owns_service:
+            os.environ["REVIVER_PORT"] = str(port)
             import uvicorn
             import workbench
             # The operation lock below waits for an accepted repair. After it
@@ -208,7 +205,8 @@ def main():
             with workbench.operation:
                 server.should_exit=True
             service.join()
-        sock.close()
+        if sock is not None:
+            sock.close()
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(mutex))
 
 
