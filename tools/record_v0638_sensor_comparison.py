@@ -32,7 +32,7 @@ EXPECTED = {BASE: "45e6c82a116db5ed84a7906e3ecd53a6c68ab0da30d2594459751e3c0d791
 EXE = ROOT / "dist/Lazarus-Agent.exe"
 EXE_SHA = "fbff97cf112622dd58fba81c675c123e52de75b58aea5749bfc1310e360eddbe"
 LAB = ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"
-OUT = ROOT / "build/f01-v0638-sensor-device-video-r2"
+OUT = ROOT / "build/f01-v0638-sensor-device-video-r3"
 VIDEO = ROOT / "交付/2026-12-03-当前版候选/重邮GGBond-F01-v0638-同版设备对照.mp4"
 WINDOWS_NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -93,13 +93,22 @@ def wait_for_text(value, *, present=True, seconds=18):
         if (value in last) == present and last:
             return last
         time.sleep(.6)
-    raise RuntimeError(f"Expected {value!r} present={present}; observed {last[:20]}")
+    (OUT / "last-ui.xml").write_text(
+        adb("exec-out", "cat", "/sdcard/window.xml"), encoding="utf-8")
+    (OUT / "last-activity.txt").write_text(
+        adb("shell", "dumpsys", "activity", "activities"), encoding="utf-8")
+    (OUT / "last-logcat.txt").write_text(
+        adb("logcat", "-d", "-t", "300"), encoding="utf-8")
+    raise RuntimeError(f"Expected {value!r} present={present}; observed {last[:20]}; "
+                       "saved UI, activity and logcat diagnostic")
 
 
 def capture(label, apk, expect_restored):
     if adb("install", str(apk), timeout=75).strip().splitlines()[-1] != "Success":
         raise RuntimeError(f"Could not install {label}")
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/" + LAUNCHER)
+    print(f"Installed {label}; launching", flush=True)
+    print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/" + LAUNCHER).strip(),
+          flush=True)
     initial = wait_for_text(SENSOR)
     remote = f"/sdcard/{label}-v0638.mp4"
     recorder = subprocess.Popen([str(ADB), "-s", SERIAL, "shell", "screenrecord",
@@ -166,7 +175,7 @@ Dialogue: 0,0:00:10.00,0:00:16.00,Stage,,0,0,0,,强制结束并冷启动：左�
                "color=c=0x102831:s=1600x900:r=25:d=16[bg];"
                "[bg][left]overlay=250:60:shortest=1[one];"
                "[one][right]overlay=900:60:shortest=1[two];"
-               "[two]ass=build/f01-v0638-sensor-device-video-r2/labels.ass[v]")
+               "[two]ass=build/f01-v0638-sensor-device-video-r3/labels.ass[v]")
     command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
             "-i", OUT / "baseline.mp4", "-i", OUT / "candidate.mp4",
             "-f", "lavfi", "-t", "16", "-i", "anullsrc=r=48000:cl=stereo",
