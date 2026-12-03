@@ -17,3 +17,7 @@ v0.6.46 目录式 EXE SHA-256 `b127df67aa7307352bc63d5d30a7667191572f804d55e1412
 Python 3.10 回归 278 项通过，日志 SHA-256 `879c76b73a60824fb70aecfda3dd313b0945fe5380ea25c9101496ce6e76ca36`。受控桌面启动请求系统保留端口 60847 后自动改用 50428；API、窗口、WebView2 就绪，自然关闭后清理进程与端口；回执 SHA-256 `7b9079e71117be3fe79c95486ac3f191af21159a8072aca7e0af9d3e4c169eae`。
 
 公开 Windows ZIP 为 638,011,975 字节，SHA-256 `6977c2f3e155f57bcab2d53346f277326dd90da253201df0b173b716e162dd10`，702 个清单文件。隔离解压自检确认版本 0.6.46、固定 WebView2 与服务可用，未借用宿主 Android SDK 或 Java；首次组件准备仍要求用户确认条款。回执 SHA-256 `62868e7619a0d0a96cf9929aa7f400c1b7b2e641e260cb3e07ac9b6ad3df5d13`。未在另一台空环境 Windows 上实际下载 Android 组件，也未在 ARM64 真机验证。
+
+## 公开发布核对
+
+[v0.6.46 RC1 发布页](https://github.com/RoamerFly/Lazarus-Agent/releases/tag/f01-2026-12-03-v0.6.46-rc1)的标签指向源码提交 `8b203dbca7e1c6a2348ae1f4c33af25db0729059`。GitHub API 返回 [Windows ZIP](https://github.com/RoamerFly/Lazarus-Agent/releases/download/f01-2026-12-03-v0.6.46-rc1/Lazarus-Agent-windows-x64-online-v0.6.46.zip)资产 ID `825935688`、状态 `uploaded`，远端大小与 SHA-256 与本机一致。[自有可试 APK](https://github.com/RoamerFly/Lazarus-Agent/releases/download/f01-2026-12-03-v0.6.46-rc1/Lazarus-Agent-field-route-Android16-Flash-feedback-replay.apk)资产 ID `825960964`、状态 `uploaded`；从公开地址重新下载后为 12,689 字节，SHA-256 `3834e6d97ed47db68fe52e20da1a724e71c44aea30d5a2ccafdc1450e543da7c`，v2、v3 签名验证通过。大体积 ZIP 未再完整重下载，其公开资产摘要由 GitHub API 核对，本机原 ZIP 已完成隔离解压验收。GitHub 预发布不等于赛事平台提交回执。
