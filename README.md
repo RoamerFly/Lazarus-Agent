@@ -68,8 +68,8 @@ Windows 桌面版「遗留软件复活智能体」。导入旧 APK，选择 Andr
 
 ```powershell
 .\start_workbench.ps1
-# 构建单文件 Windows 程序
+# 构建免临时解包的目录式 Windows 程序
 .\build_desktop.ps1
 ```
 
-输出路径为 `dist\Lazarus-Agent.exe`。源码运行与桌面程序共用工作台 API 和本地任务格式。
+输出入口为 `dist\Lazarus-Agent.exe`，运行依赖在同级 `dist\_internal`，便携工具在 `dist\env`。迁移时复制整个 `dist` 目录；源码运行与桌面程序共用工作台 API 和本地任务格式。

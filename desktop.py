@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import tempfile
 import threading
 import time
 from urllib.error import URLError
@@ -17,6 +18,11 @@ from storage_paths import configure_environment
 # Must run before importing workbench/reviver: those legacy modules read their
 # storage environment at import time.
 PATHS = configure_environment()
+if getattr(sys, "frozen", False) and (Path(sys.executable).resolve().parent / "portable.flag").is_file():
+    # The one-dir build no longer unpacks Python to C:, and its child tools
+    # should also keep temporary files beside the portable workspace.
+    os.environ["TEMP"] = os.environ["TMP"] = str(PATHS.temp)
+    tempfile.tempdir = str(PATHS.temp)
 
 
 def claim_desktop():
@@ -141,7 +147,8 @@ def main():
         payload["environment"] = {"root": str(default_kit_root()),
                                   "sdk": str(sdk) if sdk else None,
                                   "java": str(java) if java else None,
-                                  "webview2_bundled": (default_kit_root()/"webview2/msedgewebview2.exe").is_file()}
+                                  "webview2_bundled": (default_kit_root()/"webview2/msedgewebview2.exe").is_file(),
+                                  "process_temp": tempfile.gettempdir()}
         if "--self-test-report" in sys.argv:
             report_path = Path(sys.argv[sys.argv.index("--self-test-report") + 1])
             report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

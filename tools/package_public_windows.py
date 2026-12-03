@@ -37,6 +37,9 @@ def regular_file(path: Path, root: Path) -> None:
 
 def inputs(dist: Path, readme: Path) -> dict[str, Path]:
     dist = dist.resolve(strict=True)
+    internal = dist / "_internal"
+    if not internal.is_dir() or internal.is_symlink():
+        raise FileNotFoundError("PyInstaller one-dir runtime is required")
     runtime = dist / "env" / "webview2"
     if not (runtime / "msedgewebview2.exe").is_file():
         raise FileNotFoundError("Fixed Version WebView2 is required for the public Windows ZIP")
@@ -44,6 +47,11 @@ def inputs(dist: Path, readme: Path) -> dict[str, Path]:
         raise ValueError(f"WebView2 runtime is a reparse point: {runtime}")
     files = {name: dist / name for name in ALLOWED_FILES}
     files["使用说明.md"] = readme.resolve(strict=True)
+    for path in internal.rglob("*"):
+        if path.is_symlink() or (getattr(path.stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError(f"PyInstaller runtime contains a reparse point: {path}")
+        if path.is_file():
+            files[(Path("_internal") / path.relative_to(internal)).as_posix()] = path
     for path in runtime.rglob("*"):
         if path.is_symlink() or (getattr(path.stat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise ValueError(f"WebView2 contains a reparse point: {path}")

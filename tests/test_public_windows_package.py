@@ -7,13 +7,16 @@ from tools.package_public_windows import build, verify
 
 
 class PublicWindowsPackageTests(unittest.TestCase):
-    def test_public_zip_contains_only_allowlisted_program_and_webview(self):
+    def test_public_zip_contains_onedir_runtime_but_no_private_data(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             dist = root / "dist"
             runtime = dist / "env" / "webview2"
             runtime.mkdir(parents=True)
             (dist / "Lazarus-Agent.exe").write_bytes(b"fixture exe")
+            internal = dist / "_internal"
+            internal.mkdir()
+            (internal / "python310.dll").write_bytes(b"fixture python runtime")
             (dist / "portable.flag").write_text("portable\n", encoding="ascii")
             (dist / "环境自检.cmd").write_text("echo test\n", encoding="ascii")
             (runtime / "msedgewebview2.exe").write_bytes(b"fixture webview")
@@ -34,8 +37,16 @@ class PublicWindowsPackageTests(unittest.TestCase):
                 names = bundle.namelist()
                 self.assertIn("Lazarus-Agent/old_apk/", names)
                 self.assertIn("Lazarus-Agent/env/webview2/msedgewebview2.exe", names)
+                self.assertIn("Lazarus-Agent/_internal/python310.dll", names)
                 self.assertFalse(any(name.endswith(".apk") or "android-sdk" in name or
                                      "snapshot" in name or "key.txt" in name for name in names))
+
+    def test_missing_onedir_runtime_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "env/webview2").mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                build(root, root / "readme.md", root / "release.zip")
 
     def test_existing_release_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as temporary:

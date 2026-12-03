@@ -7,6 +7,13 @@
 )
 $ErrorActionPreference="Stop"
 Set-Location -LiteralPath $PSScriptRoot
+$toolTemp=Join-Path $PSScriptRoot 'build\pyinstaller-tmp'
+New-Item -ItemType Directory -Path $toolTemp -Force | Out-Null
+$env:TEMP=$toolTemp
+$env:TMP=$toolTemp
+$env:PYINSTALLER_CONFIG_DIR=Join-Path $PSScriptRoot 'build\pyinstaller-cache'
+$env:PIP_CACHE_DIR=Join-Path $PSScriptRoot 'build\pip-cache'
+New-Item -ItemType Directory -Path $env:PYINSTALLER_CONFIG_DIR,$env:PIP_CACHE_DIR -Force | Out-Null
 $venv=Join-Path $PSScriptRoot 'build\build-venv'
 function Resolve-BasePython {
     $candidates = @()
@@ -32,7 +39,9 @@ if (Test-Path $python) {
 if (!(Test-Path $python)){& $basePython -m venv $venv; if($LASTEXITCODE){exit $LASTEXITCODE}}
 & $python -m pip install -r requirements.txt pyinstaller
 if ($LASTEXITCODE){exit $LASTEXITCODE}
-& $python -m PyInstaller --noconfirm Lazarus-Agent.spec
+& $python -m PyInstaller --noconfirm --distpath (Join-Path $PSScriptRoot 'build\pyinstaller-onedir') Lazarus-Agent.spec
+if ($LASTEXITCODE){exit $LASTEXITCODE}
+& $python tools/install_onedir_build.py --stage (Join-Path $PSScriptRoot 'build\pyinstaller-onedir\Lazarus-Agent')
 if ($LASTEXITCODE){exit $LASTEXITCODE}
 $envArguments=@('tools/build_portable_env.py')
 if($Sdk){$envArguments += @('--sdk',$Sdk)}

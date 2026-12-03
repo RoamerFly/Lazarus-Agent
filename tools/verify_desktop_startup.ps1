@@ -22,7 +22,7 @@ $env:REVIVER_MODEL_URL = ''
 $env:REVIVER_MODEL = ''
 $env:REVIVER_MODEL_KEY = ''
 $launcher = $null
-$childId = $null
+$desktopId = $null
 $failure = $null
 $configOk = $false
 $indexOk = $false
@@ -34,11 +34,9 @@ $webviewProcessObserved = $false
 $forcedStop = $false
 try {
     $launcher = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru
+    $desktopId = [int]$launcher.Id
     $deadline = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {
-        $child = Get-CimInstance Win32_Process -Filter "name='Lazarus-Agent.exe'" |
-            Where-Object { $_.ParentProcessId -eq $launcher.Id } | Select-Object -First 1
-        if ($child) { $childId = [int]$child.ProcessId }
         try {
             $config = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/config" -TimeoutSec 2
             $page = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/" -UseBasicParsing -TimeoutSec 2
@@ -47,17 +45,17 @@ try {
             $editingReady = [bool]$config.editing_ready
             $api36Ready = [bool]$config.targets.'36'
         } catch { }
-        if ($childId) {
-            $active = Get-Process -Id $childId -ErrorAction SilentlyContinue
+        if ($desktopId) {
+            $active = Get-Process -Id $desktopId -ErrorAction SilentlyContinue
             if ($active) {
                 $windowTitle = [string]$active.MainWindowTitle
                 $windowHandle = [int64]$active.MainWindowHandle
             }
         }
-        if ($configOk -and $indexOk -and $childId -and $windowHandle -gt 0) { break }
+        if ($configOk -and $indexOk -and $desktopId -and $windowHandle -gt 0) { break }
         Start-Sleep -Milliseconds 500
     }
-    if (-not ($configOk -and $indexOk -and $childId -and $windowHandle -gt 0)) {
+    if (-not ($configOk -and $indexOk -and $desktopId -and $windowHandle -gt 0)) {
         throw 'API, index or native window did not become ready in 45 seconds'
     }
     # A native handle can precede the asynchronous WebView2 controller. Let it
@@ -68,13 +66,13 @@ try {
 } catch {
     $failure = $_.Exception.Message
 } finally {
-    if ($childId) {
-        $active = Get-Process -Id $childId -ErrorAction SilentlyContinue
+    if ($desktopId) {
+        $active = Get-Process -Id $desktopId -ErrorAction SilentlyContinue
         if ($active) {
             [void]$active.CloseMainWindow()
-            try { Wait-Process -Id $childId -Timeout 20 -ErrorAction Stop } catch { }
-            if (Get-Process -Id $childId -ErrorAction SilentlyContinue) {
-                Stop-Process -Id $childId -Force -ErrorAction SilentlyContinue
+            try { Wait-Process -Id $desktopId -Timeout 20 -ErrorAction Stop } catch { }
+            if (Get-Process -Id $desktopId -ErrorAction SilentlyContinue) {
+                Stop-Process -Id $desktopId -Force -ErrorAction SilentlyContinue
                 $forcedStop = $true
             }
         }
@@ -94,7 +92,7 @@ $shutdownLogged = (Test-Path -LiteralPath $log) -and
 $webviewInitError = (Test-Path -LiteralPath $log) -and
     [bool](Select-String -LiteralPath $log -Pattern 'WebView2 initialization failed' -Quiet)
 $taskProcesses = @(Get-CimInstance Win32_Process -Filter "name='Lazarus-Agent.exe'" |
-    Where-Object { $_.ProcessId -eq $childId -or ($launcher -and $_.ProcessId -eq $launcher.Id) })
+    Where-Object { $_.ProcessId -eq $desktopId })
 $taskWebViews = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) })
 $listener = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
@@ -107,7 +105,7 @@ $receiptData = [ordered]@{
     index_ready = $indexOk
     editing_ready = $editingReady
     api36_ready = $api36Ready
-    pyinstaller_child_pid = $childId
+    desktop_pid = $desktopId
     window_title_observed = $windowTitle
     window_handle_observed = $windowHandle
     bundled_webview_profile_created = Test-Path -LiteralPath (Join-Path $storagePath 'data\desktop-webview2')

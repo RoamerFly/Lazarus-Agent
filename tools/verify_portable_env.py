@@ -29,9 +29,12 @@ def verify(folder, receipt):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(('REVIVER_', 'LAZARUS_')) and k not in ('JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT')}
     env['PATH'] = os.path.join(env.get('SystemRoot', r'C:\Windows'), 'System32')
-    with tempfile.TemporaryDirectory(prefix='portable-check-') as temporary:
+    isolated_temp_parent = folder/'temp'
+    isolated_temp_parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='portable-check-', dir=isolated_temp_parent) as temporary:
         env['LAZARUS_STORAGE_ROOT'] = temporary
         env['LAZARUS_MIGRATE_LEGACY'] = '0'
+        env['TEMP'] = env['TMP'] = temporary
         report = Path(temporary)/'self-test.json'
         result = subprocess.run([str(folder/'Lazarus-Agent.exe'), '--self-test', '--self-test-report', str(report)],
                                 env=env, timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
