@@ -596,6 +596,8 @@ class WorkspaceTests(unittest.TestCase):
             if index == 1:
                 self.assertIn("首次签名候选的自动行为预检", seen[index])
                 self.assertIn("Unsaved", seen[index])
+                self.assertIn("changed_files", seen[index])
+                self.assertIn("AndroidManifest.xml", seen[index])
             name, arguments = calls[index]
             return {"role": "assistant", "content": "", "tool_calls": [{
                 "id": str(index), "function": {"name": name,
@@ -1047,6 +1049,55 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual([row["tool_calls"][0]["function"]["name"] for row in messages
                           if row["role"] == "assistant"],
                          ["read_method", "read_text", "search_text"])
+
+    def test_compaction_keeps_latest_unchanged_smali_read_cycle(self):
+        path = "smali/example/Screen.smali"
+        source = self.root / path
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n.method public show()V\n"
+                          "    return-void\n.end method\n", encoding="utf-8")
+        before = self.ws.read_text(path)
+        old_full = json.dumps({"ok": True, "result": before}, ensure_ascii=False)
+        self.ws.replace_text(path, before["sha256"], "return-void", "nop\n    return-void")
+        current = self.ws.read_text(path)
+        current_full = json.dumps({"ok": True, "result": current}, ensure_ascii=False)
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": "change behavior"}]
+
+        def cycle(number, name, value):
+            messages.extend([{"role": "assistant", "content": None,
+                              "tool_calls": [{"id": str(number), "function": {
+                                  "name": name, "arguments": "{}"}}]},
+                             {"role": "tool", "tool_call_id": str(number), "content": value}])
+
+        cycle(0, "read_text", old_full)
+        cycle(1, "replace_text", "edited")
+        cycle(2, "read_text", current_full)
+        cycle(3, "search_text", "search result")
+        cycle(4, "search_text", "another result")
+        trace = [{"tool": "read_text", "arguments": {"path": path}, "ok": True, "result": before},
+                 {"tool": "replace_text", "arguments": {"path": path}, "ok": True,
+                  "result": {"sha256": current["sha256"]}},
+                 {"tool": "read_text", "arguments": {"path": path}, "ok": True,
+                  "result": current}]
+        _compact_history(messages, trace, self.ws)
+        visible = [row.get("content") for row in messages if row["role"] == "tool"]
+        self.assertIn(current_full, visible)
+        self.assertNotIn(old_full, visible)
+        self.assertEqual([row["tool_calls"][0]["function"]["name"] for row in messages
+                          if row["role"] == "assistant"],
+                         ["read_text", "search_text", "search_text"])
+
+        source.write_text(source.read_text(encoding="utf-8") + "    nop\n", encoding="utf-8")
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": "change behavior"}]
+        cycle(0, "read_text", current_full)
+        cycle(1, "search_text", "search result")
+        cycle(2, "search_text", "another result")
+        cycle(3, "search_text", "later result")
+        _compact_history(messages, trace, self.ws)
+        self.assertNotIn(current_full, [row.get("content") for row in messages
+                                        if row["role"] == "tool"])
 
     def test_nonthinking_navigation_gets_one_budget_hint_per_threshold(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",

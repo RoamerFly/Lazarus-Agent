@@ -1,12 +1,16 @@
 param(
     [int]$Port = 0,
+    [string]$Dist = 'dist',
     [Parameter(Mandatory)][string]$Storage,
     [Parameter(Mandatory)][string]$Receipt,
     [switch]$ExpectFallback
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'dist\Lazarus-Agent.exe'
+$distPath = if ([IO.Path]::IsPathRooted($Dist)) { [IO.Path]::GetFullPath($Dist) } else {
+    [IO.Path]::GetFullPath((Join-Path $root $Dist))
+}
+$exe = Join-Path $distPath 'Lazarus-Agent.exe'
 $storagePath = [IO.Path]::GetFullPath((Join-Path $root $Storage))
 $receiptPath = [IO.Path]::GetFullPath((Join-Path $root $Receipt))
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'EXE missing' }

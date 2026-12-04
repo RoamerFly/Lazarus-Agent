@@ -9,7 +9,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ["REVIVER_SDK"] = str(ROOT / "dist/env/android-sdk")
+os.environ["REVIVER_SDK"] = os.environ.get("REVIVER_SDK", str(ROOT / "dist/env/android-sdk"))
 os.environ["LAZARUS_STORAGE_ROOT"] = os.environ.get(
     "F01_R9_FUNCTIONAL_STORAGE", str(ROOT / "build/f01-r9-functional-storage"))
 os.environ["REVIVER_LAB"] = os.environ.get(

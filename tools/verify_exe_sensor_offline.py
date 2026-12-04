@@ -11,12 +11,42 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 
-from verify_exe_agent_stub import ADB, EXE, ROOT, free_port, request, sha, stop_owned_emulator
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools.verify_exe_agent_stub import free_port, request, sha
 
 
-SOURCE = ROOT / "old_apk/Sensor-Readout-2.4.apk"
+def portable_paths(dist: Path) -> dict[str, Path]:
+    """Resolve every executable and sample from the selected portable tree."""
+    dist = dist.resolve(strict=True)
+    paths = {"dist": dist, "exe": dist / "Lazarus-Agent.exe",
+             "adb": dist / "env/android-sdk/platform-tools/adb.exe",
+             "sdk": dist / "env/android-sdk", "java": dist / "env/jre",
+             "apktool": dist / "env/apktool/apktool_2.12.1.jar",
+             "source": dist / "old_apk/Sensor-Readout-2.4.apk"}
+    for name in ("exe", "adb", "apktool", "source"):
+        if not paths[name].is_file():
+            raise FileNotFoundError(paths[name])
+    if not (dist / "portable.flag").is_file() or not paths["java"].is_dir():
+        raise FileNotFoundError("Selected dist has no portable marker or bundled Java")
+    return paths
+
+
+def stop_owned_emulator(adb: Path) -> bool:
+    """Stop only the expected private API 36 AVD, never an unrelated device."""
+    devices = subprocess.run([str(adb), "devices"], capture_output=True, timeout=15)
+    if devices.returncode or b"emulator-5578\tdevice" not in devices.stdout:
+        return False
+    name = subprocess.run([str(adb), "-s", "emulator-5578", "emu", "avd", "name"],
+                          capture_output=True, timeout=15)
+    if name.returncode or name.stdout.splitlines()[:1] != [b"ReviverBench36"]:
+        return False
+    killed = subprocess.run([str(adb), "-s", "emulator-5578", "emu", "kill"],
+                            capture_output=True, timeout=15)
+    return killed.returncode == 0
 
 
 def wait_job(base: str, token: str, job_id: str, action: str) -> dict:
@@ -35,32 +65,37 @@ def wait_job(base: str, token: str, job_id: str, action: str) -> dict:
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist",
+                        help="complete portable directory; defaults to the project dist/")
     args = parser.parse_args()
     out = args.out.resolve()
     if not out.is_relative_to((ROOT / "build").resolve()) or out.exists():
         raise ValueError("Use a new directory under ignored build/")
-    if not EXE.is_file() or not SOURCE.is_file():
-        raise FileNotFoundError("Packaged EXE or Sensor Readout original missing")
-    devices = subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15)
-    if devices.stdout.strip() != b"List of devices attached":
+    paths = portable_paths(args.dist)
+    devices = subprocess.run([str(paths["adb"]), "devices"], capture_output=True, timeout=15)
+    if devices.returncode or devices.stdout.strip() != b"List of devices attached":
         raise RuntimeError("ADB has another device; do not operate it")
     out.mkdir(parents=True)
     port = free_port()
     env = os.environ.copy()
     for name in list(env):
-        if name.startswith(("REVIVER_MODEL", "REVIVER_AGENT_MODEL", "LAZARUS_")):
+        if name.startswith(("REVIVER_", "LAZARUS_")) or name in {
+                "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT"}:
             env.pop(name)
-    env.update(REVIVER_PORT=str(port), LAZARUS_STORAGE_ROOT=str(out / "storage"),
-               LAZARUS_MIGRATE_LEGACY="0", REVIVER_SDK=str(ROOT / "dist/env/android-sdk"),
-               REVIVER_LAB=str(ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"),
-               JAVA_HOME=str(ROOT / "dist/env/jre"))
-    process = subprocess.Popen([str(EXE)], cwd=EXE.parent, env=env,
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
-    receipt = {"exe_sha256": sha(EXE), "source_sha256": sha(SOURCE),
+    env.update(REVIVER_PORT=str(port), REVIVER_PORT_STRICT="1",
+               LAZARUS_STORAGE_ROOT=str(out / "storage"), LAZARUS_MIGRATE_LEGACY="0",
+               REVIVER_SDK=str(paths["sdk"]), REVIVER_LAB=str(out / "lab"),
+               REVIVER_APKTOOL_JAR=str(paths["apktool"]), JAVA_HOME=str(paths["java"]),
+               REVIVER_TEMP_ROOT=str(out / "temp"))
+    receipt = {"exe_sha256": sha(paths["exe"]), "source_sha256": sha(paths["source"]),
+               "portable_dist": str(paths["dist"]), "sdk": str(paths["sdk"]),
                "api": 36, "model": None, "real_model_calls": 0}
+    process = None
     try:
+        process = subprocess.Popen([str(paths["exe"])], cwd=paths["dist"], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
         base = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + 70
         while True:
@@ -74,7 +109,7 @@ def main() -> None:
         if config.get("model") is not None or not config.get("targets", {}).get("36"):
             raise RuntimeError("Isolated workbench did not load offline Android 16 configuration")
         token = config["token"]
-        imported = json.loads(request(base, "/api/import/36", token, SOURCE.read_bytes()))
+        imported = json.loads(request(base, "/api/import/36", token, paths["source"].read_bytes()))
         job_id = imported["id"]
         receipt["job_id"] = job_id
         if imported["package"]["sha256"] != receipt["source_sha256"]:
@@ -109,12 +144,36 @@ def main() -> None:
                           "repaired_launch_exit": repaired["launch"]["exit"],
                           "export_sha256": receipt["export_sha256"]}, ensure_ascii=False), flush=True)
     finally:
+        cleanup = {}
+        try:
+            if process is not None:
+                if process.poll() is None:
+                    stop = subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                                          capture_output=True, timeout=20,
+                                          creationflags=subprocess.CREATE_NO_WINDOW)
+                    cleanup["taskkill_exit"] = stop.returncode
+                process.wait(timeout=15)
+                cleanup["exe_cleared"] = process.poll() is not None
+        except (OSError, subprocess.SubprocessError) as exc:
+            cleanup["exe_error"] = type(exc).__name__
+        try:
+            cleanup["owned_emulator_stop_requested"] = stop_owned_emulator(paths["adb"])
+        except (OSError, subprocess.SubprocessError) as exc:
+            cleanup["emulator_error"] = type(exc).__name__
+        cleanup["adb_clear"] = False
+        try:
+            for _ in range(20):
+                listed = subprocess.run([str(paths["adb"]), "devices"], capture_output=True, timeout=15)
+                if listed.returncode == 0 and listed.stdout.strip() == b"List of devices attached":
+                    cleanup["adb_clear"] = True
+                    break
+                time.sleep(.5)
+        except (OSError, subprocess.SubprocessError) as exc:
+            cleanup["adb_error"] = type(exc).__name__
+        cleanup["ok"] = bool(cleanup.get("exe_cleared") and cleanup["adb_clear"])
+        receipt["cleanup"] = cleanup
         (out / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                           encoding="utf-8")
-        subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
-                       capture_output=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
-        process.wait(timeout=15)
-        stop_owned_emulator()
 
 
 if __name__ == "__main__":
