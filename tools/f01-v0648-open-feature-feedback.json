@@ -3,6 +3,7 @@
   "case": "tools/f01-v0648-open-feature-case.json",
   "case_sha256": "c6fcee5b1c73f84a7de9dbf82b5447ec5d438d76520700be079b7bb5a2f33b70",
   "first_round": "build/f01-v0648-open-feature-flash",
+  "baseline_receipt": "build/f01-v0648-open-feature-baseline/receipt.json",
   "first_receipt_sha256": "6db3432da7b606c9e1c1daeafa9217de5b4268b1eda5a6d0ae1e8166d63751ee",
   "first_candidate_sha256": "2e5857361f1fb68dd361b13e91c9a1251b79353ae6c7d3f88d5d8ade86f7c327",
   "first_trace_sha256": "a0630b0ba24a5bec0d42fddb97b5cd68be4c29d551662b9e4d481061e1e1485b",
