@@ -21,9 +21,9 @@
 
 ## 本地验证
 
-当前本机桌面版 v0.6.58 加入[失败预检后的限额续修](docs/validation/2026-12-04-v0658-budget-rescue.md)；便携自检与受控桌面启动通过。同版 Sensor Readout 2.4 离线修复包在 Android 16 x86_64 安装、启动、导出，并在新模拟器独立重装进入详情页。主分支 Python 共 372 项，370 项通过、2 项跳过，Node 13 项通过。[新自制便民目录的真实 Flash 试验](docs/validation/2026-12-04-v0658-service-directory-flash.md)使用 6 次请求、43,925 tokens，模型未编辑或构建，**没有生成 APK**。本版尚无真实模型功能改造通过的证据；异机 Windows 和 ARM64 真机尚待验证。
+当前本机桌面版 **v0.6.59** 的便携自检、受控启动和 Sensor Readout 2.4 离线兼容修复在 Android 16 x86_64 通过，导出包在新模拟器独立重装进入详情页；EXE 构建时 Python 380 项通过、2 项跳过，Node 13 项通过。[工程记录](docs/validation/2026-12-04-v0659-engineering.md)列出同版回执。自有行李清单的[首次真实 Flash 试验](docs/validation/2026-12-04-v0659-bag-checklist-first-flash.md)自主修改并构建了 APK，但启动失败；[反馈续修](docs/validation/2026-12-04-v0659-bag-checklist-feedback-flash.md)再次构建后仍启动失败。**目前没有同版可用的功能改造 APK。**异机 Windows、ARM64 真机和传感器数值尚未验收。
 
-本地复核入口见 [v0.6.58 评委说明](docs/F01-v0.6.58-评委复核说明.md)；下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。方案 PDF 与证据清单应按 v0.6.58 同版哈希核对；v0.6.57 的材料属于历史候选。
+本地复核入口见 [v0.6.59 评委说明](docs/F01-v0.6.59-评委复核说明.md)；下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。已有 v0.6.58 方案 PDF 与证据清单是历史材料，不能作为本版功能通过的证明。
 
 ## 开发
 
