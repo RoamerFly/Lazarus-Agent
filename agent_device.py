@@ -15,28 +15,43 @@ class AgentDevice:
         self.serial = None
         self.steps = []
         self._runtime_candidate = None
-        self._runtime_log_fresh = False
+        self._crash_baseline = None
+
+    def _crash_buffer(self):
+        result = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                      "logcat", "-b", "crash", "-d", "-v",
+                                      "threadtime", "-t", "1200"], 10)
+        data = result.stdout
+        return data if result.returncode == 0 and isinstance(data, bytes) and len(data) <= 1_000_000 else None
 
     def test(self, artifact, expected_hash, *, capture_ui=True):
         self._runtime_candidate = None
-        self._runtime_log_fresh = False
+        self._crash_baseline = None
         self.facts = inspect_package(artifact, self.tools)
         if self.facts["sha256"] != expected_hash:
             raise ValueError("设备测试前候选哈希不符")
         self.serial = self.device.ensure(self.owner, self.api, self.progress, self.facts["native_abis"])
-        # Device.check only accepts the task-owned emulator or paired ARM lab.
-        # Without a fresh log buffer, an earlier build of the same package can
-        # leave a crash PID that looks like evidence for this candidate.
+        # A named lab may be visible to another workbench. Never clear the
+        # shared logcat buffer. Read its baseline only after this APK is
+        # installed and verified, immediately before this launch.
         self.device.check(self.owner)
-        reset = bench_device.invoke([bench_device.ADB, "-s", self.serial, "logcat", "-c"], 10)
-        self._runtime_log_fresh = reset.returncode == 0
-        result = self.device.install_run(artifact, self.facts)
-        installed = None
-        if result["install"]["exit"] == 0:
+        def installed_sha():
             lines = bench_device.shell(self.serial, "pm", "path", self.facts["package"]).splitlines()
             if len(lines) != 1 or not re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", lines[0]):
                 raise ValueError("无法回读测试设备安装包")
-            installed = bench_device.shell(self.serial, "sha256sum", "'" + lines[0][8:] + "'", timeout=120).split()[0]
+            return bench_device.shell(self.serial, "sha256sum", "'" + lines[0][8:] +
+                                      "'", timeout=120).split()[0]
+
+        def before_launch():
+            self.device.check(self.owner)
+            if installed_sha() != expected_hash:
+                raise ValueError("设备安装包与当前候选哈希不符")
+            self._crash_baseline = self._crash_buffer()
+
+        result = self.device.install_run(artifact, self.facts, before_launch=before_launch)
+        installed = None
+        if result["install"]["exit"] == 0:
+            installed = installed_sha()
             if installed != expected_hash:
                 raise ValueError("设备安装包与当前候选哈希不符")
             self._runtime_candidate = installed
@@ -63,14 +78,52 @@ class AgentDevice:
             raise ValueError("设备返回的界面树无效") from exc
 
     def runtime_evidence(self):
-        from preview_device import runtime_evidence
         if not self.facts or not self.serial:
             raise ValueError("请先安装并测试当前 APK")
         self.device.check(self.owner)
-        evidence = runtime_evidence(self.serial, self.facts["package"])
-        return {**evidence, "candidate_sha256": self._runtime_candidate,
-                "installed_sha256": self._runtime_candidate,
-                "fresh_log_before_launch": self._runtime_log_fresh}
+        package = self.facts["package"]
+        installed = None
+        if self._runtime_candidate:
+            lines = bench_device.shell(self.serial, "pm", "path", package).splitlines()
+            if (len(lines) == 1 and
+                    re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", lines[0])):
+                installed = bench_device.shell(self.serial, "sha256sum",
+                                               "'" + lines[0][8:] + "'", timeout=120).split()[0]
+        current = self._crash_buffer()
+        delta = (current[len(self._crash_baseline):]
+                 if current is not None and self._crash_baseline is not None and
+                 current.startswith(self._crash_baseline) else b"")
+        text = delta.decode("utf-8", "replace")
+        markers = list(re.finditer(r"FATAL EXCEPTION|Fatal signal\s+\d+", text))
+        crashes = []
+        for index, marker in enumerate(markers):
+            end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+            excerpt = text[marker.start():end]
+            if (re.search(r"Process:\s*" + re.escape(package) +
+                          r"(?:[:][\w.]+)?,\s*PID:\s*\d+", excerpt) or
+                    re.search(r"pid:\s*\d+,[^\n]*>>>\s*" + re.escape(package) +
+                              r"\s*<<<", excerpt) or
+                    re.search(r"pid\s+\d+\s+\(" + re.escape(package) + r"\)", excerpt)):
+                crashes.append(excerpt)
+        # The running process may have useful non-crash errors. Only read its
+        # currently live PID; historical crash PIDs never enter this fallback.
+        live = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                    "shell", "pidof", package], 5)
+        pids = live.stdout.decode("ascii", "ignore").split() if live.returncode == 0 else []
+        logs = []
+        if not crashes:
+            for pid in [pid for pid in pids if pid.isdigit()][-2:]:
+                part = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                            "logcat", "-d", "-v", "brief", "--pid",
+                                            pid, "-t", "160"], 8)
+                if part.returncode == 0:
+                    logs.append(part.stdout.decode("utf-8", "replace")[-6000:])
+        return {"package": package, "scope": "package-pids-only",
+                "log": "\n".join(crashes)[-12000:] if crashes else "\n".join(logs)[-12000:],
+                "candidate_sha256": self._runtime_candidate,
+                "installed_sha256": installed,
+                "fresh_crash_after_launch": bool(crashes) and installed == self._runtime_candidate,
+                "note": "日志只来自本次启动后新增的同包崩溃或当前存活 PID；读取失败或缓冲区回卷时不推断崩溃。"}
 
     def capture_screen(self):
         """Capture the dedicated test device for a vision-capable model."""

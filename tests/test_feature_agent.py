@@ -1154,7 +1154,7 @@ class WorkspaceTests(unittest.TestCase):
                                   "package": "example.app", "scope": "package-pids-only",
                                   "candidate_sha256": candidate_sha,
                                   "installed_sha256": candidate_sha,
-                                  "fresh_log_before_launch": True,
+                                  "fresh_crash_after_launch": True,
                                   "log": "FATAL EXCEPTION: main\n"
                                          "Process: example.app, PID: 123\n"
                                          "java.lang.VerifyError: "
@@ -1242,7 +1242,7 @@ class WorkspaceTests(unittest.TestCase):
                 elif variant == "no_log":
                     session.trace.pop()
                 elif variant == "old_log":
-                    session.trace[-1]["result"]["fresh_log_before_launch"] = False
+                    session.trace[-1]["result"]["fresh_crash_after_launch"] = False
                 elif variant == "wrong_package":
                     session.trace[-1]["result"]["package"] = "other.app"
                 elif variant == "wrong_pid":
@@ -1288,7 +1288,7 @@ class WorkspaceTests(unittest.TestCase):
                 return {"package": "example.app", "scope": "package-pids-only",
                         "candidate_sha256": candidate_sha,
                         "installed_sha256": candidate_sha,
-                        "fresh_log_before_launch": True,
+                        "fresh_crash_after_launch": True,
                         "log": "FATAL EXCEPTION: main\n"
                                "Process: example.app, PID: 123\n"
                                "java.lang.VerifyError: example.app.Screen.saveState()"}
@@ -1340,6 +1340,125 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertTrue(any(row["tool"] == "read_runtime_evidence" and
                             row.get("automatic_checkpoint") for row in session.trace))
+
+    def _same_batch_failed_finish(self, *, first_usage, fourth_build=False):
+        session, name, source = self._runtime_rescue_fixture()
+        self.addCleanup(session.stack.close)
+        session.trace.clear()
+        session.artifact = session.build_report = session.built_revision = None
+        session.build_count = session.successful_build_count = 3 if fourth_build else 0
+        session.acceptance_steps = [{"action": "expect", "value": "packed"}]
+        first_read = session.workspace.read_text(name)
+        seen = []
+        runtime_reads = []
+
+        class Tester:
+            def runtime_evidence(self):
+                runtime_reads.append(session.build_report["sha256"])
+                return {"package": "example.app", "scope": "package-pids-only",
+                        "candidate_sha256": session.build_report["sha256"],
+                        "installed_sha256": session.build_report["sha256"],
+                        "fresh_crash_after_launch": True,
+                        "log": "FATAL EXCEPTION: main\n"
+                               "Process: example.app, PID: 222\n"
+                               "java.lang.VerifyError: example.app.Screen.saveState() failed to verify"}
+
+        session.tester = Tester()
+
+        def build():
+            session.start_build()
+            session.successful_build_count += 1
+            session.artifact = self.root / "same-batch-signed.apk"
+            session.artifact.write_bytes(f"signed revision {session.workspace.revision}".encode())
+            session.build_report = {"sha256": digest(session.artifact.read_bytes())}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"],
+                    "changed_files": session.changes()}
+
+        def precheck():
+            candidate_sha = session.build_report["sha256"]
+            receipt = {"candidate_sha256": candidate_sha, "row": {
+                "sha256": candidate_sha, "install": "passed",
+                "device": {"installed_sha256": candidate_sha}}}
+            encoded = json.dumps(receipt).encode("utf-8")
+            receipt_name = f"behavior-precheck-{candidate_sha}.json"
+            (self.root / receipt_name).write_bytes(encoded)
+            return {"status": "failed", "candidate_sha256": candidate_sha,
+                    "install": "passed", "launch": "failed", "receipt": receipt_name,
+                    "receipt_sha256": digest(encoded)}
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                kwargs["observe_usage"]({"prompt_tokens": 1000,
+                                          "completion_tokens": first_usage - 1000,
+                                          "total_tokens": first_usage}, "stub", None)
+                actions = [("replace_text", {"path": name, "sha256": first_read["sha256"],
+                            "old": "const/4 v1, 0x0", "new": "const/4 v1, 0x1"}),
+                           ("build_apk", {}),
+                           ("finish", {"outcome": "candidate", "summary": "候选已构建"})]
+            else:
+                evidence = json.loads(payload["messages"][1]["content"])
+                self.assertEqual(evidence["candidate_sha256"],
+                                 runtime_reads[0])
+                self.assertIn("VerifyError", evidence["crash_log"])
+                self.assertEqual({row["function"]["name"] for row in payload["tools"]},
+                                 {"read_method", "replace_text", "replace_lines",
+                                  "build_apk", "finish", "expand_scope"})
+                kwargs["observe_usage"]({"prompt_tokens": 1000,
+                                          "completion_tokens": 200,
+                                          "total_tokens": 1200}, "stub", None)
+                current = session.workspace.read_text(name)
+                actions = [("replace_text", {"path": name, "sha256": current["sha256"],
+                            "old": "invoke-virtual {p0, v0}",
+                            "new": "invoke-virtual {p0, v0, v1}"}),
+                           ("build_apk", {}),
+                           ("finish", {"outcome": "needs_input",
+                                       "summary": "已修复崩溃，仍需独立复测"})]
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"{len(seen)}-{index}", "function": {
+                    "name": tool, "arguments": json.dumps(args)}}
+                for index, (tool, args) in enumerate(actions)]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"}),
+              patch.object(session, "build", side_effect=build),
+              patch.object(session, "precheck_current_candidate", side_effect=precheck)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        return session, source, seen, runtime_reads
+
+    def test_same_batch_failed_finish_enters_runtime_rescue_and_rebuilds(self):
+        session, source, seen, runtime_reads = self._same_batch_failed_finish(
+            first_usage=28_000)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(runtime_reads), 1)
+        self.assertEqual(session.build_count, 2)
+        self.assertIn("{p0, v0, v1}", source.read_text(encoding="utf-8"))
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertEqual(sum(row["tool"] == "behavior_precheck" for row in session.trace), 1)
+        self.assertEqual(sum(row["tool"] == "read_runtime_evidence" for row in session.trace), 1)
+        self.assertEqual(sum(bool(row.get("runtime_budget_rescue"))
+                             for row in session.trace), 1)
+
+    def test_same_batch_failed_finish_insufficient_budget_keeps_draft(self):
+        session, source, seen, runtime_reads = self._same_batch_failed_finish(
+            first_usage=49_000)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(runtime_reads), 1)
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertNotIn("{p0, v0, v1}", source.read_text(encoding="utf-8"))
+        self.assertFalse(any(row.get("runtime_budget_rescue") for row in session.trace))
+
+    def test_fourth_build_failed_finish_unlocks_one_runtime_repair_build(self):
+        session, _, seen, _ = self._same_batch_failed_finish(
+            first_usage=28_000, fourth_build=True)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(session.runtime_failure_build_count, 4)
+        self.assertEqual(session.successful_build_count, 5)
 
     def test_runtime_crash_rescue_unsafe_budget_falls_back_to_draft(self):
         session, _, _ = self._runtime_rescue_fixture()

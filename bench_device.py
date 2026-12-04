@@ -260,7 +260,7 @@ class Device:
             time.sleep(2)
         raise RuntimeError("模拟器启动超时，请检查专用 AVD 日志")
 
-    def install_run(self,apk,facts):
+    def install_run(self,apk,facts,*,before_launch=None):
         pkg=facts["package"]
         launcher=facts["launcher"]
         if not re.fullmatch(r"[A-Za-z0-9_.]+",pkg) or (launcher and not re.fullmatch(r"[A-Za-z0-9_.$]+",launcher)):
@@ -279,6 +279,8 @@ class Device:
             proc=invoke([ADB,"-s",self.serial,"install",target],600 if self.serial==ARM_LAB else 120)
         result={"api":self.api,"abis":shell(self.serial,"getprop","ro.product.cpu.abilist").split(","),
                 "install":{"exit":proc.returncode,"output":output(proc).replace(str(target),apk.name)}}
+        if not proc.returncode and before_launch is not None:
+            before_launch()
         if not proc.returncode and launcher:
             proc=invoke([ADB,"-s",self.serial,"shell","am","start","-W","-n",pkg+"/"+launcher])
             result["launch"]={"exit":proc.returncode,"output":output(proc)}
