@@ -2913,6 +2913,31 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "构建次数已用完"):
                 session.build()
 
+    def test_invoke_arity_preflight_rejects_before_build_attempt(self):
+        name = "smali/example/Screen.smali"
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            ".class public Lexample/Screen;\n"
+            ".method public run()V\n"
+            "    .locals 2\n"
+            "    invoke-virtual {p0, v0, v1}, Lexample/Screen;->open(Ljava/lang/String;I)V\n"
+            "    return-void\n"
+            ".end method\n", encoding="utf-8")
+        output = self.root / "candidate.apk"
+        session = Session(self.root, Path("source.apk"), output,
+                          Path("tools"), 36, {}, lambda _: None, None)
+        read = session.workspace.read_text(name)
+        session.workspace.replace_text(name, read["sha256"],
+                                       "invoke-virtual {p0, v0, v1}",
+                                       "invoke-virtual {p0, v0}")
+        with patch("feature_agent.build_modified", side_effect=AssertionError("unexpected build")):
+            with self.assertRaisesRegex(ValueError, r"Screen\.smali:4.*预期 3 个，实际 2 个"):
+                session.build()
+        self.assertEqual(session.build_count, 0)
+        self.assertEqual(session.successful_build_count, 0)
+        self.assertFalse(output.exists())
+
     def test_compile_errors_leave_room_for_a_later_signed_candidate(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
                           Path("tools"), 36,

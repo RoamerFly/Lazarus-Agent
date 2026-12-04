@@ -16,6 +16,7 @@ from apk_edit_build import build_modified, decoded_apk
 from diagnose import inspect_package
 from model_tools import ModelToolError, _arguments, _request
 from reviver import INSTALL_FLOOR, repair
+from smali_invoke_guard import check_changed_invokes
 
 
 MAX_ROUNDS = 40
@@ -342,6 +343,21 @@ class Session:
         changes = self.changes()
         if not changes:
             raise ValueError("当前没有有效文件修改，请先编辑代码或资源")
+        for row in changes:
+            path = row["path"]
+            if not path.endswith(".smali"):
+                continue
+            issues = check_changed_invokes(
+                path, self.workspace.originals[path], self.workspace.path(path).read_bytes())
+            if issues:
+                issue = issues[0]
+                where = f"{issue.path}:{issue.line}"
+                if issue.method:
+                    where += f" ({issue.method[:160]})"
+                raise ValueError(
+                    f"smali 调用寄存器数量不符：{where}，预期 {issue.expected} 个，"
+                    f"实际 {issue.actual} 个。请修正调用签名或寄存器列表后重试："
+                    f"{issue.instruction[:240]}")
         identity = self.change_identity(changes)
         saved = self.successful_builds.get(identity)
         if saved is not None:
