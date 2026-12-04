@@ -21,7 +21,7 @@
 
 ## 本地验证
 
-v0.6.48 已完成 [Sensor Readout 2.4 的 Android 16 x86_64 本地流程](docs/validation/2026-12-03-v0648-local-only.md)：原包拒装、离线修复、候选安装与启动、导出后独立重装并打开加速度详情页。[开放功能改造试验](docs/validation/2026-12-04-v0648-open-feature-result.md)中，两轮真实模型候选均未通过预定的借出上限操作。v0.6.49 修正失败候选的草稿标记和续修上下文，当前仍需重新通过真实需求与设备复测。这些结果不证明 ARM64 真机、真实传感器读数或任意 APK 的修复成功。
+v0.6.49 已完成 [Sensor Readout 2.4 的 Android 16 x86_64 本地流程](docs/validation/2026-12-04-v0649-local-continuation.md)：原包拒装、离线修复、候选安装与启动、导出后独立重装并打开加速度详情页。[开放功能改造试验](docs/validation/2026-12-04-v0648-open-feature-result.md)中，两轮真实模型候选均未通过预定的借出上限操作。v0.6.50 增加同一轮的签名候选行为预检，并把预定步骤的失败证据送回模型续修；当前证据见[本地预检记录](docs/validation/2026-12-04-v0650-behavior-precheck.md)。这不证明 ARM64 真机、真实传感器读数或任意 APK 的修复成功。
 
 参赛工程的下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。
 
