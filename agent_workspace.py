@@ -4,11 +4,17 @@ import fnmatch
 import hashlib
 from pathlib import PurePosixPath
 import re
+import xml.etree.ElementTree as ET
 
 
 MAX_TEXT_BYTES = 512 * 1024
 MAX_PATCH_BYTES = 256 * 1024
 MAX_CHANGES = 64
+MAX_REFERENCE_FILES = 12000
+MAX_REFERENCE_BYTES = 64 * 1024 * 1024
+MAX_REFERENCE_RESOURCES = 16
+REFERENCE_PAGE_SIZE = 12
+MAX_REFERENCE_OFFSET = 200
 TEXT_SUFFIXES = {".xml", ".smali", ".json", ".txt", ".csv", ".properties",
                  ".yml", ".yaml", ".js", ".html", ".css", ".ini", ".cfg", ".lua"}
 
@@ -154,6 +160,208 @@ class Workspace:
                     if len(hits) >= offset+31:
                         return {"hits": hits[offset:offset+30], "next_offset": offset+30, "scan_limited": False}
         return {"hits": hits[offset:offset+30], "next_offset": None, "scan_limited": scanned>12000}
+
+    def trace_text_reference(self, query, offset=0):
+        """Find static resource and code references for visible APK text.
+
+        These locations are navigation hints, not proof of a click handler or
+        runtime behavior. A caller must read the relevant source before editing.
+        """
+        if (not isinstance(query, str) or not 2 <= len(query) <= 120 or
+                query != query.strip() or any(ord(char) < 32 or ord(char) == 127
+                                                   for char in query) or
+                type(offset) is not int or not 0 <= offset <= MAX_REFERENCE_OFFSET):
+            raise ValueError("请提供 2 至 120 字的界面文字和有效的结果偏移")
+
+        scanned = 0
+        bytes_scanned = 0
+        scan_limited = False
+        skipped_unsafe = 0
+        resource_limited = False
+        result_limited = False
+        seen_files = set()
+
+        def load(name):
+            nonlocal scanned, bytes_scanned, scan_limited, skipped_unsafe
+            if name in seen_files:
+                return None
+            seen_files.add(name)
+            if scanned >= MAX_REFERENCE_FILES:
+                scan_limited = True
+                return None
+            try:
+                path = self.path(name)
+                size = path.stat().st_size
+                if size > MAX_TEXT_BYTES:
+                    scan_limited = True
+                    return None
+                if bytes_scanned + size > MAX_REFERENCE_BYTES:
+                    scan_limited = True
+                    return None
+                raw, text = self._text(name)
+            except (ValueError, UnicodeError, OSError):
+                skipped_unsafe += 1
+                return None
+            scanned += 1
+            bytes_scanned += len(raw)
+            return raw, text
+
+        def names(pattern):
+            nonlocal scan_limited
+            paths = []
+            for index, path in enumerate(self.root.glob(pattern)):
+                if index >= MAX_REFERENCE_FILES:
+                    scan_limited = True
+                    break
+                if path.is_file():
+                    paths.append(path)
+            return (path.relative_to(self.root).as_posix() for path in sorted(paths))
+
+        def parsed_xml(text):
+            # Resource XML is untrusted input; DTD and entity declarations are
+            # unnecessary for this lookup and must never be expanded.
+            if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper():
+                return None
+            try:
+                return ET.fromstring(text)
+            except ET.ParseError:
+                return None
+
+        def xml_line(text, tag, name):
+            for match in re.finditer(r"<([\w.-]+)\b[^>]*\bname\s*=\s*(['\"])(.*?)\2", text, re.S):
+                if match[1] == tag and match[3] == name:
+                    return text.count("\n", 0, match.start()) + 1
+            return None
+
+        public_ids = {}
+        for name in names("res/values*/public.xml"):
+            loaded = load(name)
+            if loaded is None:
+                continue
+            root = parsed_xml(loaded[1])
+            if root is None:
+                continue
+            for element in root:
+                if element.tag == "public":
+                    kind, resource, value = (element.get(key) for key in ("type", "name", "id"))
+                    if (kind and resource and len(resource) <= 100 and value and
+                            re.fullmatch(r"0x[0-9a-fA-F]{8}", value)):
+                        public_ids[(kind, resource)] = value.lower()
+
+        exact_resources, partial_resources = [], []
+        needle = re.sub(r"\s+", " ", query).strip().casefold()
+        for name in names("res/values*/*.xml"):
+            if name.endswith("/public.xml"):
+                continue
+            loaded = load(name)
+            if loaded is None:
+                continue
+            raw, text = loaded
+            root = parsed_xml(text)
+            if root is None:
+                continue
+            for element in root:
+                tag = element.tag.rsplit("}", 1)[-1]
+                kind = element.get("type") if tag == "item" else tag
+                if kind not in {"string", "plurals", "array", "string-array"}:
+                    continue
+                resource = element.get("name")
+                if not resource or len(resource) > 100 or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", resource):
+                    continue
+                visible = re.sub(r"\s+", " ", "".join(element.itertext())).strip().casefold()
+                if needle not in visible:
+                    continue
+                destination = exact_resources if visible == needle else partial_resources
+                if len(destination) >= MAX_REFERENCE_RESOURCES:
+                    resource_limited = True
+                    continue
+                public_kind = "array" if kind == "string-array" else kind
+                destination.append({"path": name, "line": xml_line(text, tag, resource),
+                                    "type": public_kind, "name": resource,
+                                    "id": public_ids.get((public_kind, resource)),
+                                    "sha256": digest(raw)})
+
+        resources = (exact_resources + partial_resources)[:MAX_REFERENCE_RESOURCES]
+        if len(exact_resources) + len(partial_resources) > MAX_REFERENCE_RESOURCES:
+            resource_limited = True
+
+        ids = {row["id"]: f'{row["type"]}/{row["name"]}'
+               for row in resources if row["id"]}
+        symbols = {f'R${row["type"]};->{row["name"]}:': f'{row["type"]}/{row["name"]}'
+                   for row in resources}
+        id_pattern = (re.compile(r"(?<![0-9a-fA-F])(?:" +
+                                 "|".join(re.escape(value) for value in ids) +
+                                 r")(?![0-9a-fA-F])", re.I) if ids else None)
+        buckets = {"resource_id": [], "resource_symbol": [], "inline_text": []}
+        max_store = MAX_REFERENCE_OFFSET + REFERENCE_PAGE_SIZE + 1
+
+        def add(kind, name, sha, lines, number, method, reference=None):
+            nonlocal result_limited
+            bucket = buckets[kind]
+            if len(bucket) >= max_store:
+                result_limited = True
+                return
+            start = max(0, number - 2)
+            end = min(len(lines), number + 1)
+            row = {"kind": kind, "path": name, "line": number,
+                   "method": method, "sha256": sha,
+                   "context": "\n".join(f"{index + 1}: {lines[index][:160]}"
+                                        for index in range(start, end))}
+            if reference:
+                row["resource"] = reference
+            bucket.append(row)
+
+        for pattern in ("smali*/**/*.smali", "assets/**/*", "res/layout*/*.xml", "res/menu*/*.xml"):
+            for name in names(pattern):
+                if not self.editable(name):
+                    continue
+                loaded = load(name)
+                if loaded is None:
+                    continue
+                raw, text = loaded
+                sha = digest(raw)
+                lines = text.splitlines()
+                method = None
+                for number, line in enumerate(lines, 1):
+                    if name.endswith(".smali"):
+                        if line.startswith(".method "):
+                            method = line.split()[-1]
+                        elif line.startswith(".end method"):
+                            method = None
+                        if id_pattern:
+                            match = id_pattern.search(line)
+                            if match:
+                                add("resource_id", name, sha, lines, number, method,
+                                    ids[match[0].lower()])
+                        for symbol, reference in symbols.items():
+                            if symbol in line:
+                                add("resource_symbol", name, sha, lines, number, method, reference)
+                        if "const-string" in line and needle in line.casefold():
+                            add("inline_text", name, sha, lines, number, method)
+                    else:
+                        for row in resources:
+                            token = f'@{row["type"]}/{row["name"]}'
+                            if token in line:
+                                add("resource_symbol", name, sha, lines, number, None,
+                                    f'{row["type"]}/{row["name"]}')
+                        if needle in re.sub(r"\s+", " ", line).casefold():
+                            add("inline_text", name, sha, lines, number, None)
+
+        candidates = [row for kind in buckets for row in buckets[kind]]
+        page = candidates[offset:offset + REFERENCE_PAGE_SIZE]
+        next_offset = (offset + REFERENCE_PAGE_SIZE
+                       if len(candidates) > offset + REFERENCE_PAGE_SIZE and
+                       offset + REFERENCE_PAGE_SIZE <= MAX_REFERENCE_OFFSET else None)
+        if len(candidates) > MAX_REFERENCE_OFFSET + REFERENCE_PAGE_SIZE:
+            result_limited = True
+        return {"query": query, "resource_matches": resources,
+                "candidates": page,
+                "next_offset": next_offset,
+                "scan_limited": scan_limited or resource_limited or result_limited,
+                "resource_limited": resource_limited,
+                "files_scanned": scanned, "bytes_scanned": bytes_scanned,
+                "files_skipped": skipped_unsafe,
+                "interpretation": "静态候选引用；不能据此断定点击处理器或运行效果。"}
 
     @staticmethod
     def _smali_methods(text):

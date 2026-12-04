@@ -21,7 +21,7 @@
 
 ## 本地验证
 
-v0.6.51 的[本机便携迁移验证](docs/validation/2026-12-04-v0651-portable-local.md)完成 Sensor Readout 2.4 的导入、离线修复、Android 16 安装、导出和独立重装。v0.6.50 的[真实 Flash 功能改造试验](docs/validation/2026-12-04-v0650-open-feature-flash.md)仍在预定第 7 步失败；v0.6.51 已改进通用上下文保留，但尚未真实模型复测。异机 Windows、ARM64 真机和任意 APK 修复能力也未获验证。
+当前本机桌面版 v0.6.52 已完成[通用定位与预算控制的离线回归、EXE 自检和桌面启动](docs/validation/2026-12-04-v0652-engineering.md)，并用 Sensor Readout 2.4 跑通原包拒装、离线修复、Android 16 安装、导出和独立重装。v0.6.51 的[受控 Flash 功能改造试验](docs/validation/2026-12-04-v0651-open-feature-flash.md)仍在预定第 7 步失败。v0.6.52 的真实模型功能改造、异机 Windows 和 ARM64 真机尚待验证。
 
 参赛工程的下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。
 

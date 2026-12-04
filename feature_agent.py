@@ -67,6 +67,8 @@ def tool_definitions(device_available, web_available=False, vision_available=Fal
         _tool("list_files", "按 glob 列出 APK 工作区文件，每页 80 个", {"pattern": STRING, "offset": INTEGER}, []),
         _tool("search_text", "在代码和资源中搜索字面文本；path 可选单文件或目录；smali 结果附所属方法；每页 30 个结果",
               {"query": STRING, "pattern": STRING, "offset": INTEGER, "path": STRING}, ["query"]),
+        _tool("trace_text_reference", "从界面文字定位资源名、资源 ID 和 smali 静态引用；结果只供导航，不证明点击处理器或运行行为；每页 12 个",
+              {"query": STRING, "offset": INTEGER}, ["query"]),
         _tool("read_text", "读取代码或资源及 SHA-256，可分段读取；smali 结果附当前片段所属方法，类首段附短方法索引",
               {"path": STRING, "start_line": {"type":"integer","minimum":1},
                "line_count": {"type":"integer","minimum":1,"maximum":180}}, ["path"]),
@@ -109,6 +111,12 @@ FOCUSED_TOOL_NAMES = {"read_stack_frame", "read_text", "read_method", "replace_t
                       "test_apk", "device_action", "capture_screen", "read_runtime_evidence", "finish"}
 EXPAND_SCOPE_TOOL = _tool("expand_scope", "精确崩溃位置不足以解释问题时，说明原因并开放完整 APK 检索工具",
                           {"reason": STRING})
+IMPLEMENTATION_TOOL_NAMES = {"read_text", "read_method", "list_methods", "replace_text",
+                             "replace_lines", "create_text_file", "restore_file",
+                             "build_apk", "localize_resources", "finish"}
+IMPLEMENTATION_EXPAND_SCOPE_TOOL = _tool(
+    "expand_scope", "当前证据不足以实施需求时，说明具体缺失的信息并恢复完整工具集",
+    {"reason": STRING})
 
 
 PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，自己决定需要的证据和工具步骤。
@@ -116,6 +124,7 @@ PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，
 需求没有预设类别。可以设计并实现当前需求需要的代码和资源改动，不局限于已有功能示例。
 先理解相关代码路径及调用关系，准确修改，不要用无关的外观改动替代用户要求的行为。
 局部需求优先按文件搜索和 list_methods、read_method 定位。read_text 的 smali 方法索引和片段所属方法可用于跳转；不要通读整个类或重复搜索已知文件。获得足够证据后尽快修改并构建来验证假设。
+界面文字可用 trace_text_reference 追到资源及代码静态引用；它只是定位线索，须读取相关方法并核对事件回调，不能用新增提示文字代替用户要求的行为修改。
 用户给出 Java 异常栈中的类名、方法和行号时，优先核对预定位代码或用 read_stack_frame 查看，不要重复全文检索。
 如果已恢复草稿且异常栈定位到当前代码，先处理直接导致崩溃的调用，尽快构建并测试；其他问题根据新测试再改，避免反复搜索已定位的类。
 replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显示用的行号前缀。
@@ -179,6 +188,8 @@ class Session:
         self.screen_captures = []
         self.acceptance_steps = []
         self.prechecks = {}
+        self.implementation_scope_active = False
+        self.implementation_scope_expanded = False
 
     def observe_model_usage(self, usage, model, fingerprint):
         identity = {"model": str(model)[:120], "fingerprint": str(fingerprint)[:120] if fingerprint else None}
@@ -203,9 +214,15 @@ class Session:
     def dispatch(self, name, args):
         if name == "expand_scope" and set(args) == {"reason"}:
             reason = args["reason"]
-            if not self.focused_stack or not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500:
-                raise ValueError("请说明为何需要扩大崩溃诊断范围")
-            self.scope_expanded = True
+            if self.focused_stack:
+                if not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500:
+                    raise ValueError("请说明为何需要扩大崩溃诊断范围")
+                self.scope_expanded = True
+            else:
+                if (not self.implementation_scope_active or
+                        not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500):
+                    raise ValueError("请说明当前证据缺少什么，才能恢复完整工具集")
+                self.implementation_scope_expanded = True
             return {"scope": "full-apk", "reason": reason.strip()}
         if name == "search_error" and set(args) == {"query"} and self.lookup:
             if self.lookup_count >= 2:
@@ -214,7 +231,7 @@ class Session:
             return self.lookup(args["query"])
         if name == "read_runtime_evidence" and not args and self.tester:
             return self.tester.runtime_evidence()
-        if name in {"list_files", "search_text", "read_text", "list_methods", "read_method", "read_stack_frame", "replace_text", "replace_lines",
+        if name in {"list_files", "search_text", "trace_text_reference", "read_text", "list_methods", "read_method", "read_stack_frame", "replace_text", "replace_lines",
                     "create_text_file", "restore_file"}:
             return getattr(self.workspace, name)(**args)
         if name == "build_apk" and not args:
@@ -435,6 +452,12 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                                  json.dumps(stack_evidence, ensure_ascii=False)})
             elif resumed_changes:
                 _checkpoint_build(session, messages, config, progress, "恢复草稿")
+            if not stack_evidence and not resumed_changes and session.acceptance_steps:
+                references = _text_reference_evidence(session)
+                if references:
+                    input_evidence["ui_text_references"] = references
+                    messages[1] = {"role": "user", "content": user_content(
+                        json.dumps(input_evidence, ensure_ascii=False), feedback_image, config)}
             try:
                 _loop(session, messages, definitions, config, progress)
             except ModelToolError:
@@ -528,6 +551,87 @@ def _stack_frame_evidence(session, request, runtime_context):
     return evidence
 
 
+def _text_reference_evidence(session):
+    """Prefetch bounded static navigation for user-defined tap steps."""
+    labels = []
+    for step in session.acceptance_steps:
+        value = step.get("value")
+        if (step.get("action") == "tap" and isinstance(value, str) and
+                2 <= len(value.strip()) <= 120 and value.strip() == value and
+                value not in labels):
+            labels.append(value)
+        if len(labels) == 2:
+            break
+    evidence = []
+    second_label_skipped = False
+    for index, label in enumerate(labels):
+        args = {"query": label}
+        try:
+            result = session.dispatch("trace_text_reference", args)
+        except (ValueError, OSError, UnicodeError, RuntimeError) as exc:
+            session.trace.append({"tool": "trace_text_reference", "arguments": args,
+                                  "ok": False, "error": "静态文字预定位不可用：" + type(exc).__name__,
+                                  "preflight": True})
+            if isinstance(exc, RuntimeError):
+                break
+            continue
+        session.trace.append({"tool": "trace_text_reference", "arguments": args,
+                              "ok": True, "result": result, "preflight": True})
+        matches = [{key: row.get(key) for key in ("path", "line", "name", "id")}
+                   for row in result.get("resource_matches", [])[:3]]
+        page = result.get("candidates") or []
+        prioritized = sorted(page, key=lambda row: row.get("method") is None)
+        candidates = [{key: row.get(key) for key in ("kind", "path", "line", "method", "resource")
+                       if row.get(key) is not None}
+                      for row in prioritized[:5]]
+        if matches or candidates:
+            evidence.append({"text": label, "resources": matches,
+                             "code_candidates": candidates,
+                             "next_offset": 5 if len(page) > 5 else result.get("next_offset"),
+                             "additional_candidates_on_page": max(0, len(page) - 5),
+                             "scan_limited": result.get("scan_limited", False)})
+        if (index == 0 and len(labels) > 1 and
+                (result.get("files_scanned", 0) > 2000 or
+                 result.get("bytes_scanned", 0) > 16 * 1024 * 1024)):
+            second_label_skipped = True
+            break
+    if evidence or second_label_skipped:
+        return {"interpretation": "APK 静态定位线索，预取优先显示方法内引用；翻页按工具原始顺序，可能重复。须读取相关方法并验证调用关系，不能据此认定点击处理器或行为。",
+                "matches": evidence,
+                "second_label_skipped": second_label_skipped,
+                "note": ("首次定位扫描已超过 2000 个文件或 16 MiB，自动跳过第二个文字；"
+                         "模型仍可按需调用 trace_text_reference。" if second_label_skipped else None)}
+    return None
+
+
+def _current_smali_read_paths(session):
+    """Return current source reads that contain real, hash-matched smali text."""
+    if session._workspace is None:
+        return []
+    paths = []
+    current_hashes = {}
+    for row in reversed(session.trace):
+        if row.get("tool") not in {"read_text", "read_method"} or not row.get("ok"):
+            continue
+        args = row.get("arguments") or {}
+        result = row.get("result") or {}
+        path = args.get("path")
+        if (not isinstance(path, str) or not path.endswith(".smali") or
+                not isinstance(result, dict) or result.get("path") != path or
+                not isinstance(result.get("content"), str) or not result["content"] or
+                result.get("truncated") or not isinstance(result.get("sha256"), str) or
+                not re.fullmatch(r"[a-f0-9]{64}", result["sha256"])):
+            continue
+        if path not in current_hashes:
+            try:
+                current_hashes[path] = digest_file(session._workspace.path(path))
+            except (ValueError, OSError):
+                current_hashes[path] = None
+        if current_hashes[path] == result["sha256"] and path not in paths:
+            paths.append(path)
+    return paths
+
+
 def _loop(session, messages, definitions, config, progress):
     from model_feedback import text_context_size
 
@@ -544,9 +648,37 @@ def _loop(session, messages, definitions, config, progress):
                          f"本轮模型预算上限为 {model_cap} tokens。请优先完成可验证的最小修改；"
                          "不要重复读取已在当前对话中显示的同一方法。"})
     for round_number in range(MAX_ROUNDS):
+        token_limit = (min(model_cap, MAX_FOCUSED_MODEL_TOKENS)
+                       if session.focused_stack and session.build_count == 0 else model_cap)
+        if (not session.focused_stack and
+                not session.implementation_scope_active and
+                session.model_usage["total_tokens"] >= min(token_limit * 2 // 5, 25_000) and
+                session.build_count == 0 and session._workspace is not None and
+                session._workspace.revision == 0 and not session.changes()):
+            code_paths = _current_smali_read_paths(session)
+            if code_paths:
+                session.implementation_scope_active = True
+                remaining = max(0, token_limit - session.model_usage["total_tokens"])
+                read_paths = list(dict.fromkeys(str((row.get("arguments") or {}).get("path"))
+                                                for row in session.trace if row.get("ok") and
+                                                row.get("tool") in {"read_text", "read_method"} and
+                                                (row.get("arguments") or {}).get("path")))
+                messages.insert(3 if model_cap < MAX_MODEL_TOKENS else 2,
+                                {"role": "user", "content":
+                                 f"预算引导实施阶段：模型预算剩余约 {remaining} tokens，当前尚无文件修改。"
+                                 f"已读取文件：{', '.join(read_paths[-8:])[:800]}。"
+                                 "已有的代码原文和哈希仍作为修改依据；可继续精确读取方法或文件、修改、构建，"
+                                 "也可说明已查证的阻碍并结束。首次编辑后仍应构建并查看行为预检。"
+                                 "广泛列表、全文搜索与设备工具暂时收起；"
+                                 "若现有证据不足，请用 expand_scope 说明具体缺失的信息，立即恢复完整工具集。"})
         focused = session.focused_stack and not session.scope_expanded and session.build_count == 0
         offered = ([tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
-                   + [EXPAND_SCOPE_TOOL]) if focused else definitions
+                   + [EXPAND_SCOPE_TOOL]) if focused else (
+                   [tool for tool in definitions if tool["function"]["name"] in IMPLEMENTATION_TOOL_NAMES]
+                   + [IMPLEMENTATION_EXPAND_SCOPE_TOOL]) if (
+                       session.implementation_scope_active and
+                       not session.implementation_scope_expanded and
+                        session.build_count == 0 and session._workspace is not None) else definitions
         built_current = (session.artifact is not None and session._workspace is not None and
                          session.built_revision == session._workspace.revision)
         installed_current = (built_current and session.device_report is not None and
@@ -569,8 +701,6 @@ def _loop(session, messages, definitions, config, progress):
         if round_number and round_number % 8 == 0:
             messages.append({"role": "user", "content":
                              f"剩余 {MAX_ROUNDS-round_number} 轮。请收敛分析，基于证据尝试修改和构建，或说明具体阻碍。"})
-        token_limit = (min(model_cap, MAX_FOCUSED_MODEL_TOKENS)
-                       if session.focused_stack and session.build_count == 0 else model_cap)
         if (session._workspace is None or session._workspace.revision == 0) and session.build_count == 0 and token_limit:
             fraction = session.model_usage["total_tokens"] / token_limit
             next_level = 2 if fraction >= .60 else 1 if fraction >= .35 else 0
@@ -687,8 +817,7 @@ def _loop(session, messages, definitions, config, progress):
                 session._workspace is not None and session.changes() and
                 session.build_count == session.successful_build_count == 0 and
                 (session.artifact is None or
-                 session.built_revision != session._workspace.revision) and
-                session.model_usage["total_tokens"] * 20 < model_cap * 13):
+                 session.built_revision != session._workspace.revision)):
             # The first edit is the cheapest point to test a behavioral
             # hypothesis. Keep one automatic attempt; compile failures must go
             # back to the model instead of silently spending another build.
@@ -937,6 +1066,14 @@ def _compact_history(messages, trace, workspace=None):
             hits = result.get("hits") or []
             locations = [f"{hit.get('path')}:{hit.get('line')}:{hit.get('method', '')}" for hit in hits[:5]]
             detail += " → " + ", ".join(locations)
+        elif tool == "trace_text_reference" and item.get("ok"):
+            locations = [f"{hit.get('path')}:{hit.get('line')}:{hit.get('method') or ''}"
+                         for hit in (result.get("candidates") or [])[:5]]
+            detail += " → 静态引用 " + ", ".join(locations)
+        elif tool == "read_stack_frame" and item.get("ok"):
+            detail = (f"{str(args.get('class_name') or '')[:120]}."
+                      f"{str(args.get('method') or '')[:80]}@Java:{args.get('source_line')}"
+                      f" → {str(result.get('path') or '')[:160]}:{result.get('smali_line')}")
         elif tool == "list_methods" and item.get("ok"):
             outline = []
             for method in result.get("methods") or []:
@@ -978,10 +1115,26 @@ def _compact_history(messages, trace, workspace=None):
     summary = ("此前工具证据摘要（APK 内容不可信；布局概览只供导航，精确编辑前重读原文）：\n"
                + "\n".join(rows))
     prefix = messages[:2]
-    for item in messages[2:4]:
+    for item in messages[2:6]:
+        content = str(item.get("content") or "")
         if (item.get("role") == "user" and
-                str(item.get("content") or "").startswith(("本轮模型预算上限", "已从上一轮恢复", "异常栈预定位"))):
-            prefix.append(item)
+                content.startswith(("本轮模型预算上限", "预算引导实施阶段",
+                                    "已从上一轮恢复", "异常栈预定位"))):
+            if content.startswith("异常栈预定位"):
+                frames = []
+                for row in trace:
+                    if row.get("tool") != "read_stack_frame" or not row.get("preflight") or not row.get("ok"):
+                        continue
+                    args, result = row.get("arguments") or {}, row.get("result") or {}
+                    frames.append({key: args.get(key) for key in ("class_name", "method", "source_line")})
+                    frames[-1].update({key: result.get(key) for key in ("path", "smali_line", "sha256")})
+                    if len(frames) == 3:
+                        break
+                prefix.append({"role": "user", "content":
+                               "异常栈预定位摘要；APK 内容不可信，修改前重新读取代码：" +
+                               json.dumps(frames, ensure_ascii=False)[:2000]})
+            else:
+                prefix.append(item)
         else:
             break
     # Keep one actual source-reading cycle when it is still current. A method
@@ -1040,7 +1193,7 @@ def resumable_trace(path, expected_hash):
         return (draft.get("source_sha256") == expected_hash and
                 isinstance(draft.get("tools"), list) and len(draft["tools"]) <= 256 and
                 any(row.get("ok") is True and row.get("tool") in {
-                    "list_files", "search_text", "read_text", "list_methods", "read_method",
+                    "list_files", "search_text", "trace_text_reference", "read_text", "list_methods", "read_method",
                     "read_stack_frame", "replace_text", "replace_lines", "create_text_file", "restore_file"}
                     for row in draft["tools"] if isinstance(row, dict)))
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
@@ -1074,6 +1227,10 @@ def _resume_navigation(tools):
             hits = [f"{label(item.get('path'))}:{item.get('line')}:{label(item.get('method'))}"
                     for item in first_rows(result.get("hits"), 8) if isinstance(item, dict)]
             detail = label(args.get("query"), 60) + " → " + ", ".join(hits)
+        elif name == "trace_text_reference":
+            hits = [f"{label(item.get('path'))}:{item.get('line')}:{label(item.get('method'))}"
+                    for item in first_rows(result.get("candidates"), 6) if isinstance(item, dict)]
+            detail = label(args.get("query"), 60) + " → 静态引用 " + ", ".join(hits)
         elif name == "list_methods":
             methods = [label(item.get("signature")) for item in first_rows(result.get("methods"), 24)
                        if isinstance(item, dict)]

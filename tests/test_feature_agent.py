@@ -664,11 +664,10 @@ class WorkspaceTests(unittest.TestCase):
         precheck.assert_not_called()
         self.assertFalse(any(row.get("automatic_checkpoint") for row in session.trace))
 
-    def test_early_behavior_check_skips_without_steps_device_or_budget(self):
+    def test_early_behavior_check_skips_without_steps_or_device(self):
         for name, steps, tester, usage, focused in (
                 ("no-steps", [], object(), 0, False),
                 ("no-tester", [{"action": "expect", "value": "Saved"}], None, 0, False),
-                ("near-cap", [{"action": "expect", "value": "Saved"}], object(), 7000, False),
                 ("focused-stack", [{"action": "expect", "value": "Saved"}], object(), 0, True)):
             with self.subTest(name=name):
                 (self.root / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
@@ -704,6 +703,47 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual(len(seen), 2)
                 self.assertTrue(session.trace[0]["ok"])
                 self.assertEqual(session.outcome["outcome"], "analysis")
+
+    def test_late_first_edit_still_builds_and_reports_failed_behavior_precheck(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "expect", "value": "Saved"}]
+        session.model_usage["total_tokens"] = 7000
+        read = session.workspace.read_text("AndroidManifest.xml")
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(json.dumps(payload["messages"], ensure_ascii=False))
+            if len(seen) == 1:
+                name = "replace_text"
+                args = {"path": "AndroidManifest.xml", "sha256": read["sha256"],
+                        "old": "<manifest/>", "new": "<manifest changed/>"}
+            else:
+                self.assertIn("first_failed_step", seen[-1])
+                name, args = "finish", {"outcome": "analysis", "summary": "根据失败步骤继续修改"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+        failed = {"status": "failed", "candidate_sha256": "a" * 64,
+                  "first_failed_step": {"index": 1, "reason": "Saved absent"}}
+        def built():
+            session.build_count = session.successful_build_count = 1
+            session.build_report = {"sha256": "a" * 64}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": "a" * 64}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "10000"}),
+              patch.object(session, "build", side_effect=built) as build,
+              patch.object(session, "precheck_current_candidate", return_value=failed) as precheck):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}],
+                  tool_definitions(True),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        build.assert_called_once_with()
+        precheck.assert_called_once_with()
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(session.trace[2]["tool"], "behavior_precheck")
 
     def test_early_behavior_compile_failure_is_reported_once(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
@@ -1128,6 +1168,163 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("预算剩余约 40 tokens", seen[2])
         self.assertEqual(seen[2].count("预算剩余"), 2)
         self.assertEqual(session.outcome["outcome"], "analysis")
+
+    def test_bounded_budget_guides_implementation_and_concrete_expansion_restores_tools(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n.method public show()V\n"
+                          "    .locals 0\n    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            seen.append((names, json.dumps(payload["messages"], ensure_ascii=False)))
+            number = len(seen)
+            if number == 1:
+                self.assertIn("search_text", names)
+                kwargs["observe_usage"]({"prompt_tokens": 100, "completion_tokens": 20,
+                                         "total_tokens": 4000}, "stub", None)
+                tool, args = "read_method", {"path": name, "method": "show()V"}
+            elif number == 2:
+                self.assertEqual(names, feature_agent.IMPLEMENTATION_TOOL_NAMES | {"expand_scope"})
+                self.assertNotIn("search_text", names)
+                self.assertNotIn("list_files", names)
+                self.assertNotIn("read_runtime_evidence", names)
+                self.assertNotIn("search_error", names)
+                self.assertIn("预算引导实施阶段", seen[-1][1])
+                self.assertIn("模型预算剩余约 6000 tokens", seen[-1][1])
+                self.assertIn(name, seen[-1][1])
+                self.assertIn("return-void", seen[-1][1])
+                tool, args = "expand_scope", {"reason": "再看看"}
+            elif number == 3:
+                self.assertEqual(names, feature_agent.IMPLEMENTATION_TOOL_NAMES | {"expand_scope"})
+                self.assertFalse(session.trace[-1]["ok"])
+                tool, args = "expand_scope", {
+                    "reason": "需要搜索入口类与资源配置之间的关联，当前方法无法解释需求"}
+            else:
+                self.assertIn("search_text", names)
+                self.assertIn("list_files", names)
+                self.assertIn("read_runtime_evidence", names)
+                self.assertIn("search_error", names)
+                self.assertNotIn("expand_scope", names)
+                tool, args = "finish", {"outcome": "analysis", "summary": "确认已恢复完整工具集"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(number), "function": {"name": tool, "arguments": json.dumps(args)}}]}
+
+        with (patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "10000"}),
+              patch("feature_agent._request", side_effect=model)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "change arbitrary behavior"}],
+                  tool_definitions(True, web_available=True, vision_available=True),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual(len(seen), 4)
+        self.assertTrue(session.implementation_scope_expanded)
+        self.assertFalse(session.scope_expanded)
+        self.assertEqual(session.outcome["outcome"], "analysis")
+
+    def test_default_budget_phase_stays_until_first_build_after_edit(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n.method public show()V\n"
+                          "    .locals 0\n    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        manifest = session.workspace.read_text("AndroidManifest.xml")
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            names = {row["function"]["name"] for row in payload["tools"]}
+            seen.append((names, payload["messages"]))
+            count = len(seen)
+            if count == 1:
+                kwargs["observe_usage"]({"prompt_tokens": 100, "completion_tokens": 20,
+                                         "total_tokens": 25_000}, "stub", None)
+                tool, args = "read_method", {"path": name, "method": "show()V"}
+            elif count == 2:
+                self.assertIn("expand_scope", names)
+                self.assertNotIn("search_text", names)
+                self.assertTrue(any(str(row.get("content", "")).startswith("预算引导实施阶段")
+                                    for row in payload["messages"]))
+                tool, args = "replace_text", {"path": "AndroidManifest.xml",
+                                             "sha256": manifest["sha256"],
+                                             "old": "<manifest/>", "new": "<manifest changed/>"}
+            else:
+                self.assertIn("expand_scope", names)
+                self.assertNotIn("search_text", names)
+                self.assertTrue(session.changes())
+                tool, args = "finish", {"outcome": "analysis", "summary": "已编辑并检查"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(count), "function": {"name": tool, "arguments": json.dumps(args)}}]}
+
+        with (patch("feature_agent._model_token_limit", return_value=250_000),
+              patch("feature_agent._request", side_effect=model)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "change behavior"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual(len(seen), 3)
+        second_roles = [row["role"] for row in seen[1][1]]
+        self.assertIn(["assistant", "tool"], [second_roles[index:index+2]
+                                           for index in range(len(second_roles)-1)])
+        self.assertTrue(session.implementation_scope_active)
+
+    def test_implementation_phase_requires_bounded_budget_current_code_and_no_edits(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n.method public show()V\n"
+                          "    .locals 0\n    return-void\n.end method\n", encoding="utf-8")
+        cases = ("no-code", "empty-read", "stale-read", "edited", "below-threshold",
+                 "below-default-threshold")
+        for case in cases:
+            with self.subTest(case=case):
+                session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                                  Path("tools"), 36, {}, lambda _: None, None)
+                read = session.workspace.read_method(name, "show()V")
+                if case == "empty-read":
+                    read = {**read, "content": ""}
+                elif case == "stale-read":
+                    read = {**read, "sha256": "0" * 64}
+                if case == "no-code":
+                    read = session.workspace.read_text("AndroidManifest.xml")
+                    path = "AndroidManifest.xml"
+                    tool = "read_text"
+                else:
+                    path = name
+                    tool = "read_method"
+                session.trace.append({"tool": tool, "arguments": {"path": path},
+                                      "ok": True, "result": read})
+                if case == "edited":
+                    original = session.workspace.read_text("AndroidManifest.xml")
+                    session.workspace.replace_text("AndroidManifest.xml", original["sha256"],
+                                                   "<manifest/>", "<manifest changed='yes'/>")
+                session.model_usage["total_tokens"] = 3999 if case == "below-threshold" else 4000
+                if case == "below-default-threshold":
+                    session.model_usage["total_tokens"] = 24_999
+
+                def model(_url, payload, _key, **_kwargs):
+                    names = {tool["function"]["name"] for tool in payload["tools"]}
+                    self.assertIn("list_files", names)
+                    self.assertIn("search_text", names)
+                    self.assertNotIn("expand_scope", names)
+                    return {"role": "assistant", "content": "", "tool_calls": [{
+                        "id": "done", "function": {"name": "finish", "arguments": json.dumps(
+                            {"outcome": "analysis", "summary": "没有进入预算实施阶段"})}}]}
+
+                environment = ({"REVIVER_AGENT_MODEL_TOKEN_CAP": "10000"}
+                               if case != "below-default-threshold" else
+                               {"REVIVER_AGENT_MODEL_TOKEN_CAP": "250000"})
+                with (patch.dict("os.environ", environment),
+                      patch("feature_agent._request", side_effect=model)):
+                    _loop(session, [{"role": "system", "content": "rules"},
+                                    {"role": "user", "content": "change arbitrary behavior"}],
+                          tool_definitions(False),
+                          {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+                self.assertFalse(session.implementation_scope_active)
 
     def test_task_budget_is_visible_before_a_model_call_and_kept_after_compaction(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",

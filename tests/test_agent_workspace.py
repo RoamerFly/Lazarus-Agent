@@ -1,0 +1,151 @@
+"""Bounded static navigation from visible APK text to decoded source."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import agent_workspace
+from agent_workspace import Workspace, digest
+
+
+class TextReferenceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.workspace = Workspace(self.root)
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_resource_text_maps_public_id_to_smali_method(self):
+        self.write("res/values/public.xml", '<resources><public type="string" name="action" id="0x7f010000" /></resources>')
+        resource = self.write("res/values/strings.xml", '<resources>\n  <string name="action">Open record</string>\n</resources>')
+        source = self.write("smali/example/Screen.smali", ".class public Lexample/Screen;\n"
+                            ".method public onCreate()V\n"
+                            "    const/high16 v0, 0x7f010000\n"
+                            "    invoke-virtual {p0, v0}, Landroid/widget/Button;->setText(I)V\n"
+                            ".end method\n")
+        result = self.workspace.trace_text_reference("Open record")
+        self.assertEqual(result["resource_matches"][0]["id"], "0x7f010000")
+        self.assertEqual(result["resource_matches"][0]["line"], 2)
+        self.assertEqual(result["resource_matches"][0]["sha256"], digest(resource.read_bytes()))
+        candidate = result["candidates"][0]
+        self.assertEqual((candidate["kind"], candidate["resource"], candidate["line"], candidate["method"]),
+                         ("resource_id", "string/action", 3, "onCreate()V"))
+        self.assertEqual(candidate["sha256"], digest(source.read_bytes()))
+        self.assertIn("setText", candidate["context"])
+        self.assertIn("静态候选", result["interpretation"])
+        self.assertNotIn("click_handler", candidate)
+
+    def test_inline_smali_and_asset_text_without_resource(self):
+        self.write("smali/example/Screen.smali", ".method public show()V\n"
+                   '    const-string v0, "Open archived record"\n.end method\n')
+        self.write("assets/help.json", '{"label":"Open archived record"}')
+        result = self.workspace.trace_text_reference("Open archived record")
+        self.assertEqual(result["resource_matches"], [])
+        self.assertEqual({row["kind"] for row in result["candidates"]}, {"inline_text"})
+        self.assertEqual({row["path"] for row in result["candidates"]},
+                         {"smali/example/Screen.smali", "assets/help.json"})
+        smali = next(row for row in result["candidates"] if row["path"].endswith(".smali"))
+        self.assertEqual(smali["method"], "show()V")
+
+    def test_missing_public_xml_still_finds_symbolic_reference(self):
+        self.write("res/values/strings.xml", '<resources><string name="action">Open record</string></resources>')
+        self.write("smali/example/Screen.smali", ".method public show()V\n"
+                   "    sget v0, Lexample/R$string;->action:I\n.end method\n")
+        self.write("res/layout/main.xml", '<Button android:text="@string/action" />')
+        result = self.workspace.trace_text_reference("Open record")
+        self.assertIsNone(result["resource_matches"][0]["id"])
+        self.assertEqual(result["candidates"][0]["kind"], "resource_symbol")
+        self.assertEqual(result["candidates"][0]["resource"], "string/action")
+        self.assertEqual({row["path"] for row in result["candidates"]},
+                         {"smali/example/Screen.smali", "res/layout/main.xml"})
+
+    def test_exact_visible_text_precedes_earlier_partial_matches_under_cap(self):
+        partials = [f'  <string name="replay_{index}">Replay item {index}</string>'
+                    for index in range(16)]
+        self.write("res/values/strings.xml", "<resources>\n" + "\n".join(partials) +
+                   '\n  <string name="play"> Play </string>\n</resources>')
+        self.write("res/values/public.xml", '<resources><public type="string" '
+                   'name="play" id="0x7f010017" /></resources>')
+        self.write("smali/example/Screen.smali", ".method public onCreate()V\n"
+                   "    const v0, 0x7f010017\n.end method\n")
+        result = self.workspace.trace_text_reference("Play")
+        self.assertEqual(len(result["resource_matches"]), 16)
+        self.assertEqual(result["resource_matches"][0]["name"], "play")
+        self.assertTrue(result["resource_limited"])
+        self.assertEqual(result["candidates"][0]["resource"], "string/play")
+
+    def test_last_allowed_page_does_not_offer_invalid_next_offset(self):
+        self.write("smali/example/Many.smali", ".method public show()V\n" +
+                   ''.join(f'    const-string v0, "Repeat label {index}"\n'
+                           for index in range(220)) + ".end method\n")
+        result = self.workspace.trace_text_reference("Repeat label", offset=200)
+        self.assertEqual(len(result["candidates"]), 12)
+        self.assertIsNone(result["next_offset"])
+        self.assertTrue(result["scan_limited"])
+
+    def test_no_hit_and_invalid_query(self):
+        result = self.workspace.trace_text_reference("Absent label")
+        self.assertEqual(result["resource_matches"], [])
+        self.assertEqual(result["candidates"], [])
+        self.assertIsNone(result["next_offset"])
+        for query in ("x", " open", "open ", "bad\nlabel", "bad\0label", "x" * 121):
+            with self.subTest(query=query), self.assertRaises(ValueError):
+                self.workspace.trace_text_reference(query)
+        for offset in (-1, True, 201):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                self.workspace.trace_text_reference("label", offset)
+
+    def test_page_and_file_budget_are_reported(self):
+        self.write("smali/example/Screen.smali", ".method public show()V\n" +
+                   ''.join(f'    const-string v0, "Sample label {number}"\n' for number in range(14)) +
+                   ".end method\n")
+        first = self.workspace.trace_text_reference("Sample label")
+        second = self.workspace.trace_text_reference("Sample label", offset=12)
+        self.assertEqual(len(first["candidates"]), 12)
+        self.assertEqual(first["next_offset"], 12)
+        self.assertEqual(len(second["candidates"]), 2)
+        self.assertIsNone(second["next_offset"])
+        with patch.object(agent_workspace, "MAX_REFERENCE_FILES", 0):
+            limited = self.workspace.trace_text_reference("Sample label")
+        self.assertTrue(limited["scan_limited"])
+        self.assertEqual(limited["files_scanned"], 0)
+        self.assertEqual(limited["candidates"], [])
+        with patch.object(agent_workspace, "MAX_REFERENCE_BYTES", 0):
+            limited = self.workspace.trace_text_reference("Sample label")
+        self.assertTrue(limited["scan_limited"])
+        self.assertEqual(limited["bytes_scanned"], 0)
+
+    def test_linked_source_is_not_read(self):
+        with tempfile.TemporaryDirectory() as external:
+            outside = Path(external) / "outside.smali"
+            outside.write_text('const-string v0, "Secret label"', encoding="utf-8")
+            linked = self.root / "smali/example/Linked.smali"
+            linked.parent.mkdir(parents=True)
+            try:
+                linked.symlink_to(outside)
+            except OSError:
+                self.skipTest("当前 Windows 配置不允许创建符号链接")
+            result = self.workspace.trace_text_reference("Secret label")
+            self.assertEqual(result["candidates"], [])
+
+    def test_existing_fixture_resource_value_is_located(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  "fixtures/umbrella-desk/res/values/strings.xml")
+        self.write("res/values/strings.xml", source.read_text(encoding="utf-8"))
+        self.write("res/values/public.xml", '<resources><public type="string" '
+                   'name="borrow" id="0x7f010000" /></resources>')
+        self.write("smali/example/Screen.smali", ".method public onCreate()V\n"
+                   "    const/high16 v0, 0x7f010000\n.end method\n")
+        result = self.workspace.trace_text_reference("Lend one umbrella")
+        self.assertEqual(result["resource_matches"][0]["name"], "borrow")
+        self.assertEqual(result["candidates"][0]["method"], "onCreate()V")
+
+
+if __name__ == "__main__":
+    unittest.main()
