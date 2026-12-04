@@ -73,6 +73,8 @@ def validate_copied_job(copied_job: Path, metadata: dict) -> None:
     _checked_file(copied_job / "original.apk", metadata["source_sha256"])
     _checked_file(copied_job / "state.json", metadata["first_state_sha256"])
     _checked_file(copied_job / "feature-candidates" / metadata["prior_candidate_id"] /
+                  "candidate.apk", metadata["first_candidate_sha256"])
+    _checked_file(copied_job / "feature-candidates" / metadata["prior_candidate_id"] /
                   "agent-trace.json", metadata["first_trace_sha256"])
 
 

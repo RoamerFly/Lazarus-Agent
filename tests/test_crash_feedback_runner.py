@@ -221,10 +221,13 @@ class CrashEvidenceTests(unittest.TestCase):
             state = job / "state.json"
             state.write_text('{"messages":[{"role":"user","text":"original request"}]}',
                              encoding="utf-8")
+            candidate_apk = job / "feature-candidates" / ("1" * 32) / "candidate.apk"
+            candidate_apk.write_bytes(b"signed draft")
             trace = job / "feature-candidates" / ("1" * 32) / "agent-trace.json"
             trace.write_bytes(b'{"tools":[]}')
             metadata = {"source_sha256": runner.sha(original),
                         "first_state_sha256": runner.sha(state),
+                        "first_candidate_sha256": runner.sha(candidate_apk),
                         "first_trace_sha256": runner.sha(trace),
                         "prior_candidate_id": "1" * 32}
             self.assertEqual(runner.frozen_state(state, metadata["first_state_sha256"])
@@ -234,6 +237,11 @@ class CrashEvidenceTests(unittest.TestCase):
                              encoding="utf-8")
             with self.assertRaises(ValueError):
                 runner.frozen_state(state, metadata["first_state_sha256"])
+            with self.assertRaises(ValueError):
+                runner.validate_copied_job(job, metadata)
+            state.write_text('{"messages":[{"role":"user","text":"original request"}]}',
+                             encoding="utf-8")
+            candidate_apk.write_bytes(b"altered signed draft")
             with self.assertRaises(ValueError):
                 runner.validate_copied_job(job, metadata)
 
