@@ -445,6 +445,64 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["tool_trace"][1], {"tool": "build_apk", "ok": True})
         self.assertEqual(len(seen), 2)
 
+    def test_resumed_invoke_build_prechecks_failed_behavior_before_next_reply(self):
+        name, draft, current_sha = self._bad_invoke_draft()
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2,
+                 "target_sdk": 24}
+        signed_sha = digest(b"signed")
+        failed = {"status": "failed", "candidate_sha256": signed_sha,
+                  "first_failed_step": {"index": 2, "action": "expect",
+                                        "value": "packed", "visible_text": ["unpacked"]}}
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                tool, args = "replace_text", {"path": name, "sha256": current_sha,
+                    "old": "invoke-virtual {p0, v0}",
+                    "new": "invoke-virtual {p0, v0, v1}\n    nop"}
+            else:
+                body = payload["messages"][-1]["content"]
+                self.assertIn("恢复草稿定点编辑后签名候选的自动行为预检", body)
+                self.assertIn('"index": 2', body)
+                self.assertIn("unpacked", body)
+                self.assertIn("changed_files", body)
+                self.assertIn(name, body)
+                self.assertIn("preceding_tap", body)
+                tool, args = "finish", {"outcome": "analysis",
+                                        "summary": "失败步骤已取得，继续修复"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": tool,
+                                               "arguments": json.dumps(args)}}]}
+
+        def build(session):
+            session.build_count += 1
+            artifact = session.output.parent / "built.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": signed_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": signed_sha}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent.Session.build", new=build),
+              patch("feature_agent._request", side_effect=model),
+              patch("agent_acceptance.precheck_candidate", return_value=failed) as precheck):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "修正调用后保留打包状态",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, tester=object(),
+                         acceptance_steps=[{"action": "tap", "value": "Pack"},
+                                           {"action": "expect", "value": "packed"}],
+                         resume_trace=draft)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(result["build_count"], 1)
+        precheck.assert_called_once()
+        self.assertEqual([row["tool"] for row in result["tool_trace"]
+                          if row["tool"] in {"build_apk", "behavior_precheck"}],
+                         ["build_apk", "behavior_precheck"])
+
     def test_resumed_bad_invoke_stays_scoped_after_another_invalid_edit(self):
         name, draft, current_sha = self._bad_invoke_draft()
         facts = {"sha256": "source", "package": "example", "min_sdk": 2,
@@ -695,6 +753,190 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(session.trace[1]["automatic_checkpoint"])
         self.assertEqual([row["tool"] for row in session.trace],
                          ["replace_text", "build_apk", "test_apk", "finish"])
+
+    def test_focused_build_precheck_passes_once_and_finish_reuses_it(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.focused_stack = True
+        session.acceptance_steps = [{"action": "expect", "value": "Saved"}]
+        original = session.workspace.read_text("AndroidManifest.xml")
+        session.focus_start_changes = session.change_identity(session.changes())
+        signed_sha = digest(b"focused-signed")
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                tool, args = "replace_text", {"path": "AndroidManifest.xml",
+                    "sha256": original["sha256"], "old": "<manifest/>",
+                    "new": "<manifest changed/>"}
+            else:
+                body = payload["messages"][-1]["content"]
+                self.assertIn("崩溃定点编辑后签名候选的自动行为预检", body)
+                self.assertIn('"status": "passed"', body)
+                self.assertIn("最终仍须由工作台独立重装验收", body)
+                tool, args = "finish", {"outcome": "candidate", "summary": "预检已通过"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": tool,
+                                               "arguments": json.dumps(args)}}]}
+
+        def build():
+            session.build_count = session.successful_build_count = 1
+            artifact = self.root / "focused-signed.apk"
+            artifact.write_bytes(b"focused-signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": signed_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": signed_sha}
+
+        passed = {"status": "passed", "candidate_sha256": signed_sha,
+                  "install": "passed", "launch": "passed"}
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "build", side_effect=build) as build_call,
+              patch("agent_acceptance.precheck_candidate", return_value=passed) as precheck):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}], tool_definitions(True),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "candidate")
+        self.assertEqual(len(seen), 2)
+        build_call.assert_called_once_with()
+        precheck.assert_called_once()
+        self.assertEqual([row["tool"] for row in session.trace],
+                         ["replace_text", "build_apk", "behavior_precheck", "finish"])
+
+    def test_focused_failed_precheck_primes_current_method_for_recovery(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n"
+                          ".method public onClick()V\n    .locals 1\n"
+                          "    nop\n    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.focused_stack = True
+        session.acceptance_steps = [{"action": "tap", "value": "Save"},
+                                    {"action": "expect", "value": "Saved"}]
+        session.trace.append({"tool": "trace_text_reference", "ok": True,
+                              "arguments": {"query": "Save"}, "result": {"event_hints": [
+                                  {"path": name, "handler_candidates": [
+                                      {"signature": "onClick()V"}]}]}})
+        original = session.workspace.read_method(name, "onClick()V")
+        session.focus_start_changes = session.change_identity(session.changes())
+        signed_sha = digest(b"focused-failed")
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                tool, args = "replace_text", {"path": name,
+                    "sha256": original["sha256"], "old": "    nop",
+                    "new": "    const/4 v0, 0x1"}
+            else:
+                body = json.dumps(payload["messages"], ensure_ascii=False)
+                self.assertIn("current_method_reads", body)
+                self.assertIn("const/4 v0, 0x1", body)
+                offered = {row["function"]["name"] for row in payload["tools"]}
+                self.assertIn("read_method", offered)
+                self.assertIn("expand_scope", offered)
+                self.assertNotIn("search_text", offered)
+                tool, args = "finish", {"outcome": "analysis",
+                                        "summary": "已取得失败步骤和当前方法"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": tool,
+                                               "arguments": json.dumps(args)}}]}
+
+        def build():
+            session.build_count = session.successful_build_count = 1
+            artifact = self.root / "focused-failed.apk"
+            artifact.write_bytes(b"focused-failed")
+            session.artifact = artifact
+            session.build_report = {"sha256": signed_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": signed_sha}
+
+        failed = {"status": "failed", "candidate_sha256": signed_sha,
+                  "first_failed_step": {"index": 2, "action": "expect",
+                                        "value": "Saved", "visible_text": ["Unsaved"]}}
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "build", side_effect=build) as build_call,
+              patch("agent_acceptance.precheck_candidate", return_value=failed) as precheck):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}], tool_definitions(True),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "analysis")
+        build_call.assert_called_once_with()
+        precheck.assert_called_once()
+        self.assertEqual(sum(row["tool"] == "behavior_precheck" for row in session.trace), 1)
+        self.assertTrue(any(row.get("behavior_recovery_prefetch") and row["ok"]
+                            for row in session.trace))
+
+    def test_focused_build_precheck_device_error_remains_inconclusive(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.focused_stack = True
+        session.acceptance_steps = [{"action": "expect", "value": "Saved"}]
+        original = session.workspace.read_text("AndroidManifest.xml")
+        session.focus_start_changes = session.change_identity(session.changes())
+        signed_sha = digest(b"focused-unknown")
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                tool, args = "replace_text", {"path": "AndroidManifest.xml",
+                    "sha256": original["sha256"], "old": "<manifest/>",
+                    "new": "<manifest changed/>"}
+            else:
+                body = payload["messages"][-1]["content"]
+                self.assertIn('"status": "inconclusive"', body)
+                self.assertIn("不能据此宣称功能通过", body)
+                self.assertNotIn('"status": "passed"', body)
+                tool, args = "finish", {"outcome": "needs_input",
+                                        "summary": "设备预检不可判定"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": tool,
+                                               "arguments": json.dumps(args)}}]}
+
+        def build():
+            session.build_count = session.successful_build_count = 1
+            artifact = self.root / "focused-unknown.apk"
+            artifact.write_bytes(b"focused-unknown")
+            session.artifact = artifact
+            session.build_report = {"sha256": signed_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": signed_sha}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "build", side_effect=build) as build_call,
+              patch("agent_acceptance.precheck_candidate",
+                    side_effect=RuntimeError("device unavailable")) as precheck):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}], tool_definitions(True),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        build_call.assert_called_once_with()
+        precheck.assert_called_once()
+        self.assertEqual(session.trace[2]["result"]["status"], "inconclusive")
+        self.assertEqual(len([row for row in session.trace
+                              if row["tool"] == "behavior_precheck"]), 1)
+
+    def test_automatic_precheck_does_not_trust_foreign_candidate_result(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "expect", "value": "Saved"}]
+        artifact = self.root / "signed.apk"
+        artifact.write_bytes(b"signed")
+        session.artifact = artifact
+        session.build_report = {"sha256": digest(b"signed")}
+        session.built_revision = session.workspace.revision
+        messages = []
+        with patch.object(session, "precheck_current_candidate", return_value={
+                "status": "passed", "candidate_sha256": "b" * 64}):
+            feature_agent._automatic_behavior_precheck(
+                session, messages, {"key": ""}, "崩溃定点编辑")
+        self.assertEqual(session.trace[0]["result"]["status"], "inconclusive")
+        self.assertEqual(session.trace[0]["result"]["candidate_sha256"], digest(b"signed"))
+        self.assertIn("不能据此宣称功能通过", messages[0]["content"])
 
     def test_resumed_edited_draft_builds_before_model_when_old_stack_is_gone(self):
         before, after = b"<manifest/>", b"<fixed/>"
