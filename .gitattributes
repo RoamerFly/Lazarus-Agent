@@ -1,3 +1,6 @@
 fixtures/service-directory/assets/services.txt text eol=lf
 tools/f01-service-directory-case.json text eol=lf
 tools/f01-service-directory-hidden.json text eol=lf
+fixtures/bag-checklist/assets/items.txt text eol=lf
+tools/f01-bag-checklist-case.json text eol=lf
+tools/f01-bag-checklist-hidden.json text eol=lf

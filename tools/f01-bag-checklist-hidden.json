@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "source": "fixtures/bag-checklist/bag-checklist-forgets-state.apk",
+  "source_sha256": "fdc76acfb477dbfff63a1ad204865b1d63fe1f49656c31e6479e58b4b1f30e99",
+  "target_api": 36,
+  "note": "Hold back the alternate item order until a candidate APK hash is frozen; never pass this file to the model.",
+  "steps": [
+    ["expect", "Notebook: unpacked"],
+    ["tap", "Pack Notebook"],
+    ["expect", "Notebook: packed"],
+    ["cold_start"],
+    ["expect", "Notebook: packed"],
+    ["tap", "Reset all"],
+    ["cold_start"],
+    ["expect", "Notebook: unpacked"],
+    ["expect", "Charger: unpacked"]
+  ]
+}

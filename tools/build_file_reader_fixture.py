@@ -34,6 +34,7 @@ VARIANTS = {
     "vault": ("file-reader-variant", "ChoiceVaultActivity.java", "memo-vault-forgets-selection.apk"),
     "umbrella-desk": ("umbrella-desk", "LoanActivity.java", "umbrella-desk-en.apk"),
     "service-directory": ("service-directory", "DirectoryActivity.java", "service-directory-exact.apk"),
+    "bag-checklist": ("bag-checklist", "BagActivity.java", "bag-checklist-forgets-state.apk"),
 }
 
 

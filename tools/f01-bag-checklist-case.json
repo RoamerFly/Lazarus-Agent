@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "target_api": 36,
+  "expected_failure_step": 5,
+  "source": "fixtures/bag-checklist/bag-checklist-forgets-state.apk",
+  "source_sha256": "fdc76acfb477dbfff63a1ad204865b1d63fe1f49656c31e6479e58b4b1f30e99",
+  "model": "deepseek-flash",
+  "max_model_calls": 8,
+  "model_token_cap": 50000,
+  "request": "这是一个完全离线的行李清单。现在点击 Pack Charger 或 Pack Notebook 后，本次打开能看到 packed，但应用冷启动又忘记了。请让每件物品的 packed 状态在冷启动后保留；点击 Reset all 要立即清空全部状态，之后冷启动仍保持清空。保留原有清单数据、按钮和离线使用。请自行分析导入的 APK、选择工具修改功能，输出 Android 16 可安装的 APK。",
+  "baseline_steps": [
+    ["expect", "Offline packing list"],
+    ["expect", "Charger: unpacked"],
+    ["expect", "Notebook: unpacked"],
+    ["tap", "Pack Charger"],
+    ["expect", "Charger: packed"],
+    ["cold_start"],
+    ["expect", "Charger: unpacked"],
+    ["tap", "Reset all"],
+    ["expect", "Notebook: unpacked"]
+  ],
+  "steps": [
+    ["expect", "Offline packing list"],
+    ["tap", "Pack Charger"],
+    ["expect", "Charger: packed"],
+    ["cold_start"],
+    ["expect", "Charger: packed"],
+    ["tap", "Pack Notebook"],
+    ["expect", "Notebook: packed"],
+    ["cold_start"],
+    ["expect", "Charger: packed"],
+    ["expect", "Notebook: packed"],
+    ["tap", "Reset all"],
+    ["expect", "Charger: unpacked"],
+    ["expect", "Notebook: unpacked"],
+    ["cold_start"],
+    ["expect", "Charger: unpacked"],
+    ["expect", "Notebook: unpacked"]
+  ]
+}
