@@ -202,13 +202,17 @@ def main() -> int:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     env = os.environ.copy()
     for name in list(env):
-        if name.startswith(("REVIVER_MODEL", "LAZARUS_")):
+        if name.startswith(("REVIVER_MODEL", "LAZARUS_")) or name in {
+                "REVIVER_JOBS", "REVIVER_STORAGE_ROOT", "REVIVER_TEMP_ROOT"}:
             env.pop(name)
     env.update(REVIVER_MODEL_URL=f"http://127.0.0.1:{model_port}",
                REVIVER_MODEL="deepseek-flash", REVIVER_MODEL_KEY="",
                REVIVER_AGENT_MODEL_TOKEN_CAP=str(case["model_token_cap"]),
                REVIVER_PORT=str(app_port), REVIVER_PORT_STRICT="1",
                LAZARUS_STORAGE_ROOT=str(out / "storage"), LAZARUS_MIGRATE_LEGACY="0",
+               REVIVER_STORAGE_ROOT=str(out / "storage"),
+               REVIVER_JOBS=str(out / "storage/data/jobs"),
+               REVIVER_TEMP_ROOT=str(out / "storage/temp"),
                REVIVER_SDK=str(SDK), REVIVER_APKTOOL_JAR=str(APKTOOL),
                REVIVER_LAB=str(LAB), JAVA_HOME=str(JAVA),
                TEMP=str(out / "temp"), TMP=str(out / "temp"), TMPDIR=str(out / "temp"))
@@ -312,9 +316,13 @@ def main() -> int:
             except (OSError, subprocess.TimeoutExpired) as exc:
                 cleanup["emulator_error"] = type(exc).__name__
         try:
-            devices = subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15)
-            cleanup["adb_clear"] = (devices.returncode == 0 and
-                                    devices.stdout.strip() == b"List of devices attached")
+            cleanup["adb_clear"] = False
+            for _ in range(20):
+                devices = subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15)
+                if devices.returncode == 0 and devices.stdout.strip() == b"List of devices attached":
+                    cleanup["adb_clear"] = True
+                    break
+                time.sleep(.5)
         except (OSError, subprocess.TimeoutExpired) as exc:
             cleanup["adb_error"] = type(exc).__name__
         receipt["cleanup"] = cleanup

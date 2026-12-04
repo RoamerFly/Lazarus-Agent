@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "case": "tools/f01-v0648-open-feature-case.json",
+  "case_sha256": "c6fcee5b1c73f84a7de9dbf82b5447ec5d438d76520700be079b7bb5a2f33b70",
+  "first_round": "build/f01-v0648-open-feature-flash",
+  "first_receipt_sha256": "6db3432da7b606c9e1c1daeafa9217de5b4268b1eda5a6d0ae1e8166d63751ee",
+  "first_candidate_sha256": "2e5857361f1fb68dd361b13e91c9a1251b79353ae6c7d3f88d5d8ade86f7c327",
+  "first_trace_sha256": "a0630b0ba24a5bec0d42fddb97b5cd68be4c29d551662b9e4d481061e1e1485b",
+  "independent_report": "build/f01-v0648-open-feature-flash/independent-round1.json",
+  "independent_report_sha256": "a2604d2d9b68f3f94e447126915745b84f7586e763809b72e732b2e6a03df7c4",
+  "feedback_observation": "build/f01-v0648-open-feature-flash/feedback-observation/receipt.json",
+  "feedback_observation_sha256": "4035b2071f553f440b70c6ecd30237760f7c5a16732556987d04fc8e85113240",
+  "feedback_image": "build/f01-v0648-open-feature-flash/feedback-observation/failure.jpg",
+  "feedback_image_sha256": "e53c12d20e93b9c578cd8e997eb5a55690957b598a5a67cf8570452fa504ddb6",
+  "model": "deepseek-flash",
+  "additional_call_cap": 5,
+  "additional_token_threshold": 30000,
+  "feedback_text": "上一轮修复包可在 Android 16 安装和启动，但独立重装后第 7 步失败：第三次点击 Lend one umbrella，界面实际显示 On loan: 3，预期保持 On loan: 2 并显示 No umbrellas available。附图是失败时的真实画面。请从当前候选继续修复原需求；归还后应清除提示并允许再次借出，冷启动仍回到 0。请重新生成可安装 APK，并按原定步骤验证。"
+}
