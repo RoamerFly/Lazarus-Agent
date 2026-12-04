@@ -130,7 +130,8 @@ MAX_BEHAVIOR_RECOVERY_METHOD_CHARS = 8_000
 MAX_BUDGET_RESCUE_METHOD_CHARS = 3_000
 MAX_BUDGET_RESCUE_BINDING_CHARS = 1_200
 MAX_PREEDIT_RESCUE_METHOD_CHARS = 7_000
-MAX_PREEDIT_RESCUE_TOTAL_CHARS = 9_000
+MAX_PREEDIT_RESCUE_METHODS = 5
+MAX_PREEDIT_RESCUE_TOTAL_CHARS = 10_000
 MAX_PREEDIT_RESCUE_NAV_CHARS = 1_200
 MAX_RUNTIME_RESCUE_METHOD_CHARS = 4_000
 MAX_RUNTIME_RESCUE_LOG_CHARS = 2_800
@@ -1456,7 +1457,8 @@ def _preedit_budget_rescue(session, definitions, messages):
             pointers.append({"path": path, "sha256": full["sha256"],
                              "signature": short_signature,
                              "start_line": full["start_line"]})
-            if (len(methods) < 2 and len(body) <= MAX_PREEDIT_RESCUE_METHOD_CHARS and
+            if (len(methods) < MAX_PREEDIT_RESCUE_METHODS and
+                    len(body) <= MAX_PREEDIT_RESCUE_METHOD_CHARS and
                     total_chars + len(body) <= MAX_PREEDIT_RESCUE_TOTAL_CHARS):
                 methods.append({key: full[key] for key in
                                 ("path", "signature", "start_line", "sha256", "content")})
@@ -1490,7 +1492,7 @@ def _preedit_budget_rescue(session, definitions, messages):
                 pointers.append({"path": path, "sha256": previous["sha256"],
                                  "signature": signature,
                                  "start_line": pointer["start_line"]})
-                if len(methods) < 2:
+                if len(methods) < MAX_PREEDIT_RESCUE_METHODS:
                     try:
                         full = workspace.read_method(path, signature)
                     except (OSError, ValueError, UnicodeError, RuntimeError):
