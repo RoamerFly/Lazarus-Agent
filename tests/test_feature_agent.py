@@ -682,6 +682,263 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(repaired["modified_methods"][0]["signature"], "onClick()V")
         self.assertTrue(repaired["event_candidates"][0]["methods"][0]["body_changed"])
 
+    def test_failed_precheck_primes_current_handler_for_one_focused_reply(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n"
+                          ".method public onClick()V\n"
+                          "    .locals 0\n"
+                          "    return-void\n"
+                          ".end method\n", encoding="utf-8")
+        original_source_sha = digest(source.read_bytes())
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "tap", "value": "Save"},
+                                    {"action": "expect", "value": "Saved"}]
+        session.trace.append({"tool": "trace_text_reference", "ok": True,
+                              "arguments": {"query": "Save"}, "result": {"event_hints": [
+                                  {"path": name, "handler_candidates": [
+                                      {"signature": "onClick()V"}]}]}})
+        manifest_sha = session.workspace.read_text("AndroidManifest.xml")["sha256"]
+        artifact = self.root / "signed.apk"
+        artifact.write_bytes(b"signed")
+        artifact_sha = digest(artifact.read_bytes())
+        failure = {"status": "failed", "candidate_sha256": artifact_sha,
+                   "first_failed_step": {"index": 2, "action": "expect",
+                                         "value": "Saved", "visible_text": ["Unsaved"]}}
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            index = len(seen)
+            offered = {row["function"]["name"] for row in payload["tools"]}
+            seen.append(offered)
+            if index == 0:
+                tool, arguments = "replace_text", {"path": "AndroidManifest.xml",
+                    "sha256": manifest_sha, "old": "<manifest/>", "new": "<manifest changed/>"}
+            elif index == 1:
+                self.assertIn("replace_text", offered)
+                self.assertIn("read_method", offered)
+                self.assertIn("expand_scope", offered)
+                self.assertNotIn("read_text", offered)
+                self.assertNotIn("search_text", offered)
+                body = json.dumps(payload["messages"], ensure_ascii=False)
+                self.assertIn("current_method_reads", body)
+                self.assertIn("onClick()V", body)
+                self.assertIn("    return-void", body)
+                self.assertEqual(session.workspace.read_hashes[name], digest(source.read_bytes()))
+                tool, arguments = "replace_text", {"path": name,
+                    "sha256": digest(source.read_bytes()), "old": "    return-void",
+                    "new": "    nop\n    return-void"}
+            else:
+                self.assertIn("search_text", offered)
+                self.assertNotIn("expand_scope", offered)
+                tool, arguments = "finish", {"outcome": "analysis", "summary": "证据已记录"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(index), "function": {"name": tool,
+                                              "arguments": json.dumps(arguments)}}]}
+
+        def build():
+            session.build_count += 1
+            session.successful_build_count += 1
+            session.artifact = artifact
+            session.build_report = {"sha256": artifact_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": artifact_sha}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.object(session, "build", side_effect=build),
+              patch.object(session, "precheck_current_candidate", return_value=failure)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}], tool_definitions(True),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertEqual(len(seen), 3)
+        self.assertFalse(session.behavior_recovery_gate_active)
+        self.assertIn("    nop\n    return-void", source.read_text(encoding="utf-8"))
+        precheck = next(row for row in session.trace if row["tool"] == "behavior_precheck")
+        reads = precheck["result"]["behavior_recovery"]["current_method_reads"]
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0]["sha256"], original_source_sha)
+        self.assertEqual(reads[0]["path"], name)
+        self.assertNotIn("content", reads[0])
+        self.assertTrue(any(row.get("behavior_recovery_prefetch") and row["ok"]
+                            for row in session.trace))
+
+    def _run_behavior_prefetch_with_remaining_budget(self, repeated_nops):
+        paths = []
+        for index in range(2):
+            name = f"smali/example/Screen{index}.smali"
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f".class public Lexample/Screen{index};\n"
+                            ".method public onClick()V\n"
+                            "    .locals 0\n" + "    nop\n" * repeated_nops +
+                            "    return-void\n.end method\n", encoding="utf-8")
+            paths.append(name)
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "tap", "value": "Save"},
+                                    {"action": "expect", "value": "Saved"}]
+        session.model_usage["total_tokens"] = 38_833
+        session.trace.append({"tool": "trace_text_reference", "ok": True,
+                              "arguments": {"query": "Save"}, "result": {"event_hints": [
+                                  {"path": name, "handler_candidates": [
+                                      {"signature": "onClick()V"}]} for name in paths]}})
+        manifest_sha = session.workspace.read_text("AndroidManifest.xml")["sha256"]
+        artifact = self.root / "signed.apk"
+        artifact.write_bytes(b"signed")
+        artifact_sha = digest(artifact.read_bytes())
+        failed = {"status": "failed", "candidate_sha256": artifact_sha,
+                  "first_failed_step": {"index": 2, "action": "expect", "value": "Saved"}}
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                kwargs["observe_usage"]({"prompt_tokens": 2900, "completion_tokens": 100,
+                                         "total_tokens": 3000}, "stub", None)
+                name, args = "replace_text", {"path": "AndroidManifest.xml",
+                    "sha256": manifest_sha, "old": "<manifest/>", "new": "<manifest changed/>"}
+            else:
+                name, args = "finish", {"outcome": "analysis", "summary": "已读取失败证据"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": name,
+                                             "arguments": json.dumps(args)}}]}
+
+        def build():
+            session.build_count += 1
+            session.successful_build_count += 1
+            session.artifact = artifact
+            session.build_report = {"sha256": artifact_sha}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": artifact_sha}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"}),
+              patch.object(session, "build", side_effect=build),
+              patch.object(session, "precheck_current_candidate", return_value=failed)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "save"}], tool_definitions(True),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        return session, seen
+
+    def test_short_behavior_prefetch_gets_focused_reply_with_8167_tokens_left(self):
+        session, seen = self._run_behavior_prefetch_with_remaining_budget(12)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(session.outcome["outcome"], "analysis")
+        self.assertEqual(50_000 - session.model_usage["total_tokens"], 8_167)
+        offered = {row["function"]["name"] for row in seen[1]["tools"]}
+        self.assertIn("read_method", offered)
+        self.assertIn("replace_text", offered)
+        self.assertNotIn("search_text", offered)
+        self.assertIn("current_method_reads", json.dumps(seen[1]["messages"], ensure_ascii=False))
+
+    def test_long_behavior_prefetch_respects_remaining_model_budget(self):
+        session, seen = self._run_behavior_prefetch_with_remaining_budget(850)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertEqual(session.completion_mode, "automatic-draft")
+        precheck = next(row for row in session.trace if row["tool"] == "behavior_precheck")
+        self.assertEqual(len(precheck["result"]["behavior_recovery"]["current_method_reads"]), 2)
+
+    def test_prefetch_trace_dedup_preserves_near_limit_draft_replay(self):
+        session, _ = self._run_behavior_prefetch_with_remaining_budget(12)
+        prefetch = [row["result"] for row in session.trace
+                    if row.get("behavior_recovery_prefetch") and row["ok"]]
+        self.assertEqual(len(prefetch), 2)
+        source_hash = "a" * 64
+        padding = {"tool": "search_text", "arguments": {"query": "padding"},
+                   "ok": True, "result": {"summary": ""}}
+        draft = {"source_sha256": source_hash, "tools": session.trace + [padding],
+                 "changes": session.changes()}
+        cap = 2 * 1024 * 1024
+        pad_chars = cap - 64 - len(json.dumps(draft, ensure_ascii=False).encode("utf-8"))
+        self.assertGreater(pad_chars, 0)
+        padding["result"]["summary"] = "x" * pad_chars
+        trace_path = self.root / "agent-trace.json"
+        trace_path.write_text(json.dumps(draft, ensure_ascii=False), encoding="utf-8")
+        self.assertGreater(trace_path.stat().st_size, cap - 128)
+        self.assertLess(trace_path.stat().st_size, cap)
+        self.assertTrue(resumable_trace(trace_path, source_hash))
+        legacy = json.loads(json.dumps(draft, ensure_ascii=False))
+        old_precheck = next(row for row in legacy["tools"] if row["tool"] == "behavior_precheck")
+        old_precheck["result"]["behavior_recovery"]["current_method_reads"] = prefetch
+        self.assertGreater(len(json.dumps(legacy, ensure_ascii=False).encode("utf-8")), cap)
+        (self.root / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+        resumed = Session(self.root, Path("source.apk"), self.root / "replayed.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        self.assertEqual(_resume_draft(resumed, trace_path, source_hash), draft["changes"])
+
+    def test_behavior_recovery_focus_can_expand_and_expires(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.behavior_recovery_gate_active = True
+        offered = []
+
+        def model(_url, payload, _key, **_kwargs):
+            names = {row["function"]["name"] for row in payload["tools"]}
+            offered.append(names)
+            tool, arguments = (("expand_scope", {"reason": "静态回调不匹配，需要检查跨类事件传递路径"})
+                               if len(offered) == 1 else
+                               ("finish", {"outcome": "analysis", "summary": "继续完整定位"}))
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(offered)), "function": {"name": tool,
+                                                  "arguments": json.dumps(arguments)}}]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "inspect another class"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "test", "key": ""}, lambda _: None)
+        self.assertNotIn("search_text", offered[0])
+        self.assertIn("expand_scope", offered[0])
+        self.assertIn("search_text", offered[1])
+        self.assertTrue(session.trace[0]["ok"])
+        self.assertFalse(session.behavior_recovery_gate_active)
+
+    def test_behavior_recovery_long_or_stale_method_keeps_full_navigation(self):
+        name = "smali/example/Large.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Large;\n"
+                          ".method public onClick()V\n"
+                          "    .locals 0\n" + "    nop\n" * 1100 +
+                          "    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        for signature, sha in (("onClick()V", digest(source.read_bytes())),
+                               ("missing()V", digest(source.read_bytes())),
+                               ("onClick()V", "0" * 64)):
+            with self.subTest(signature=signature, sha=sha[:8]):
+                recovery = {"preceding_tap": {"index": 1, "text": "Open"},
+                            "event_candidates": [{"path": name, "current_sha256": sha,
+                                "methods": [{"signature": signature, "present": True}]}]}
+                self.assertEqual(feature_agent._prime_behavior_recovery(session, recovery), [])
+                self.assertFalse(session.behavior_recovery_gate_active)
+
+    def test_prefetched_handler_hash_rejects_external_change(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n"
+                          ".method public onClick()V\n"
+                          "    .locals 0\n"
+                          "    return-void\n"
+                          ".end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        recovery = {"preceding_tap": {"index": 1, "text": "Open"},
+                    "event_candidates": [{"path": name,
+                        "current_sha256": digest(source.read_bytes()),
+                        "methods": [{"signature": "onClick()V", "present": True}]}]}
+        reads = feature_agent._prime_behavior_recovery(session, recovery)
+        self.assertEqual(len(reads), 1)
+        source.write_text(source.read_text(encoding="utf-8") + "# external change\n",
+                          encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+            session.workspace.replace_text(name, reads[0]["sha256"],
+                                           "    return-void", "    nop\n    return-void")
+
     def test_behavior_failure_evidence_skips_nonbehavior_and_nonlocal_tap(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
                           Path("tools"), 36, {}, lambda _: None, object())
