@@ -30,6 +30,7 @@ FIELDS = {
     "schema", "case", "case_sha256", "baseline_receipt",
     "baseline_receipt_sha256", "first_round", "first_receipt_sha256",
     "first_acceptance_sha256", "first_candidate_sha256", "first_trace_sha256",
+    "first_state_sha256",
     "job_id", "candidate_id", "crash_marker", "model", "additional_call_cap",
     "additional_token_threshold", "feedback_text",
 }
@@ -54,6 +55,21 @@ def _frozen_path(value: str, base: Path) -> Path:
     if not path.is_relative_to(base) or not path.is_file():
         raise ValueError("Frozen file is missing or outside its allowed directory")
     return path
+
+
+def frozen_state(path: Path, expected_sha: str) -> dict:
+    """Reject changed history before any of its messages reach the model."""
+    state = json.loads(_checked_file(path, expected_sha).read_text(encoding="utf-8"))
+    if not isinstance(state, dict):
+        raise ValueError("Frozen workbench state is invalid")
+    return state
+
+
+def validate_copied_job(copied_job: Path, metadata: dict) -> None:
+    _checked_file(copied_job / "original.apk", metadata["source_sha256"])
+    _checked_file(copied_job / "state.json", metadata["first_state_sha256"])
+    _checked_file(copied_job / "feature-candidates" / metadata["prior_candidate_id"] /
+                  "agent-trace.json", metadata["first_trace_sha256"])
 
 
 def scoped_crash_context(trace: dict, candidate_sha: str, package: str,
@@ -168,7 +184,8 @@ def preflight(feedback_path: Path, out: Path,
     original = _checked_file(prior / "candidate.apk", feedback["first_candidate_sha256"])
     job_dir = prior / "storage/data/jobs" / job
     _checked_file(job_dir / "original.apk", case["source_sha256"])
-    state = json.loads((job_dir / "state.json").read_text(encoding="utf-8"))
+    state_path = job_dir / "state.json"
+    state = frozen_state(state_path, feedback["first_state_sha256"])
     previous = (state.get("feature_candidates") or {}).get(previous_id) or {}
     if (state.get("id") != job or state.get("status") != "ready" or
             state.get("package", {}).get("sha256") != case["source_sha256"] or
@@ -204,7 +221,8 @@ def preflight(feedback_path: Path, out: Path,
                 "source_sha256": sha(source), "first_receipt_sha256": sha(first_path),
                 "first_acceptance_sha256": sha(report_path),
                 "first_candidate_sha256": sha(original),
-                "first_trace_sha256": sha(trace_path), "target_api": case["target_api"],
+                "first_trace_sha256": sha(trace_path),
+                "first_state_sha256": sha(state_path), "target_api": case["target_api"],
                 "job_id": job, "prior_candidate_id": previous_id,
                 "model": feedback["model"],
                 "additional_call_cap": feedback["additional_call_cap"],
@@ -240,10 +258,7 @@ def main() -> int:
     shutil.copytree(inputs["prior"] / "storage", out / "storage")
     (out / "temp").mkdir()
     copied_job = out / "storage/data/jobs" / metadata["job_id"]
-    if (sha(copied_job / "original.apk") != metadata["source_sha256"] or
-            sha(copied_job / "feature-candidates" / metadata["prior_candidate_id"] /
-                "agent-trace.json") != metadata["first_trace_sha256"]):
-        raise RuntimeError("Copied job differs from frozen first round")
+    validate_copied_job(copied_job, metadata)
 
     TrialRelay.key = key
     TrialRelay.calls = TrialRelay.tokens = TrialRelay.attempts = 0

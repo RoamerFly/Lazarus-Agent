@@ -9,6 +9,7 @@
   "first_acceptance_sha256": "3758cbe38d7481df89eafff7ed70213a04b97821e7079c30ca4ab2c9fac511a1",
   "first_candidate_sha256": "b491a60260a8122a0592d771bd032c65e1f1a98a2859a03911d6aed12ee05db2",
   "first_trace_sha256": "464371db853f6fd1f2ec9be262f122bf1948e1239ab092c4401d6f63cab722d8",
+  "first_state_sha256": "24d400123c3d4b04f7ac69d1c4d2a46480109cc8eadd477caf0816af4adccf23",
   "job_id": "8a5ef2cb5a2146af811499f40dff3173",
   "candidate_id": "3b6e979e477741f79e9b3d34fad9fd7f",
   "crash_marker": "java.lang.VerifyError",

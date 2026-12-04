@@ -6,6 +6,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -44,6 +45,33 @@ def report(*, launch="failed", install="passed", function="not-run"):
 
 
 class CrashEvidenceTests(unittest.TestCase):
+    def test_frozen_state_rejects_history_tampering_before_and_after_copy(self):
+        self.assertIn("first_state_sha256", runner.FIELDS)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            job = root / "job"
+            (job / "feature-candidates" / ("1" * 32)).mkdir(parents=True)
+            original = job / "original.apk"
+            original.write_bytes(b"original")
+            state = job / "state.json"
+            state.write_text('{"messages":[{"role":"user","text":"original request"}]}',
+                             encoding="utf-8")
+            trace = job / "feature-candidates" / ("1" * 32) / "agent-trace.json"
+            trace.write_bytes(b'{"tools":[]}')
+            metadata = {"source_sha256": runner.sha(original),
+                        "first_state_sha256": runner.sha(state),
+                        "first_trace_sha256": runner.sha(trace),
+                        "prior_candidate_id": "1" * 32}
+            self.assertEqual(runner.frozen_state(state, metadata["first_state_sha256"])
+                             ["messages"][0]["text"], "original request")
+            runner.validate_copied_job(job, metadata)
+            state.write_text('{"messages":[{"role":"user","text":"altered request"}]}',
+                             encoding="utf-8")
+            with self.assertRaises(ValueError):
+                runner.frozen_state(state, metadata["first_state_sha256"])
+            with self.assertRaises(ValueError):
+                runner.validate_copied_job(job, metadata)
+
     def test_scoped_log_is_bound_to_built_failed_candidate_and_bounded(self):
         result = runner.scoped_crash_context(trace(), SHA, PACKAGE,
                                              "java.lang.VerifyError")
