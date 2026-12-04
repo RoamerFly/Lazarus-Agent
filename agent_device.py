@@ -14,12 +14,22 @@ class AgentDevice:
         self.facts = None
         self.serial = None
         self.steps = []
+        self._runtime_candidate = None
+        self._runtime_log_fresh = False
 
     def test(self, artifact, expected_hash, *, capture_ui=True):
+        self._runtime_candidate = None
+        self._runtime_log_fresh = False
         self.facts = inspect_package(artifact, self.tools)
         if self.facts["sha256"] != expected_hash:
             raise ValueError("设备测试前候选哈希不符")
         self.serial = self.device.ensure(self.owner, self.api, self.progress, self.facts["native_abis"])
+        # Device.check only accepts the task-owned emulator or paired ARM lab.
+        # Without a fresh log buffer, an earlier build of the same package can
+        # leave a crash PID that looks like evidence for this candidate.
+        self.device.check(self.owner)
+        reset = bench_device.invoke([bench_device.ADB, "-s", self.serial, "logcat", "-c"], 10)
+        self._runtime_log_fresh = reset.returncode == 0
         result = self.device.install_run(artifact, self.facts)
         installed = None
         if result["install"]["exit"] == 0:
@@ -29,6 +39,7 @@ class AgentDevice:
             installed = bench_device.shell(self.serial, "sha256sum", "'" + lines[0][8:] + "'", timeout=120).split()[0]
             if installed != expected_hash:
                 raise ValueError("设备安装包与当前候选哈希不符")
+            self._runtime_candidate = installed
         self.steps = []
         launched = (result.get("launch") or {}).get("exit") == 0
         return {"api": self.api, "environment": "private-workbench-device",
@@ -56,7 +67,10 @@ class AgentDevice:
         if not self.facts or not self.serial:
             raise ValueError("请先安装并测试当前 APK")
         self.device.check(self.owner)
-        return runtime_evidence(self.serial, self.facts["package"])
+        evidence = runtime_evidence(self.serial, self.facts["package"])
+        return {**evidence, "candidate_sha256": self._runtime_candidate,
+                "installed_sha256": self._runtime_candidate,
+                "fresh_log_before_launch": self._runtime_log_fresh}
 
     def capture_screen(self):
         """Capture the dedicated test device for a vision-capable model."""

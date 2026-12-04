@@ -229,6 +229,89 @@ class WorkspaceTests(unittest.TestCase):
             "log": "at example.Screen.onTick(Screen.java:23)"})
         self.assertEqual(evidence[0]["source_line"], 23)
 
+    def test_feedback_verifier_error_without_java_line_prefetches_two_current_methods(self):
+        name = "smali/org/ggbond/bagchecklist/BagActivity.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            ".class public Lorg/ggbond/bagchecklist/BagActivity;\n"
+            ".method private loadState()V\n    .locals 2\n    const/4 v0, 0x0\n"
+            "    return-void\n.end method\n"
+            ".method private saveState()V\n    .locals 2\n    const/4 v1, 0x0\n"
+            "    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        log = ("FATAL EXCEPTION: main\\r\\n"
+               "java.lang.VerifyError: Verifier rejected class "
+               "org.ggbond.bagchecklist.BagActivity: void "
+               "org.ggbond.bagchecklist.BagActivity.loadState() failed to verify: "
+               "void org.ggbond.bagchecklist.BagActivity.saveState() failed to verify")
+        evidence = _stack_frame_evidence(session, "修复刚才的启动崩溃", {"log": log})
+        self.assertEqual([row["method"] for row in evidence], ["loadState", "saveState"])
+        self.assertTrue(all(row["kind"] == "verifier-method" and
+                            row["sha256"] == digest(source.read_bytes()) and
+                            "const/4" in row["content"] for row in evidence))
+        self.assertEqual([row["tool"] for row in session.trace],
+                         ["read_method", "read_method"])
+        self.assertTrue(all(row["verifier_prefetch"] for row in session.trace))
+
+    def test_resumed_verifier_feedback_focuses_without_rebuilding_failed_draft(self):
+        name = "smali/org/ggbond/bagchecklist/BagActivity.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        before = (".class public Lorg/ggbond/bagchecklist/BagActivity;\n"
+                  ".method private loadState()V\n    .locals 2\n    nop\n"
+                  "    return-void\n.end method\n"
+                  ".method private saveState()V\n    .locals 2\n    nop\n"
+                  "    return-void\n.end method\n")
+        source.write_text(before, encoding="utf-8")
+        before_raw = source.read_bytes()
+        old_method = ".method private loadState()V\n    .locals 2\n    nop"
+        new_method = old_method.replace("    nop", "    const/4 v0, 0x0")
+        separator = "\r\n" if b"\r\n" in before_raw else "\n"
+        after_raw = before_raw.replace(old_method.replace("\n", separator).encode(),
+                                       new_method.replace("\n", separator).encode(), 1)
+        trace = self.root / "verifier-draft.json"
+        trace.write_text(json.dumps({"source_sha256": "source", "tools": [{
+            "tool": "replace_text", "ok": True, "arguments": {
+                "path": name, "sha256": digest(before_raw),
+                "old": old_method, "new": new_method}}],
+            "changes": [{"path": name, "before_sha256": digest(before_raw),
+                         "after_sha256": digest(after_raw)}]}), encoding="utf-8")
+        log = ("FATAL EXCEPTION: main\nProcess: org.ggbond.bagchecklist, PID: 1839\n"
+               "java.lang.VerifyError: Verifier rejected class "
+               "org.ggbond.bagchecklist.BagActivity: void "
+               "org.ggbond.bagchecklist.BagActivity.loadState() failed to verify: "
+               "void org.ggbond.bagchecklist.BagActivity.saveState() failed to verify")
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            self.assertIn("续修一个 APK 草稿", payload["messages"][0]["content"])
+            self.assertIn("异常栈预定位", payload["messages"][-1]["content"])
+            self.assertIn("loadState", payload["messages"][-1]["content"])
+            self.assertNotIn("search_text", {row["function"]["name"]
+                                              for row in payload["tools"]})
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "已取得当前类方法证据，尚未修复"})}}]}
+
+        facts = {"sha256": "source", "package": "org.ggbond.bagchecklist",
+                 "min_sdk": 2, "target_sdk": 28}
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model),
+              patch("feature_agent._checkpoint_build", side_effect=AssertionError(
+                  "Do not rebuild a known failed draft before diagnosis"))):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "请修复刚才候选的启动崩溃并继续保留物品状态",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=trace, runtime_context={"log": log})
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(result["build_count"], 0)
+        self.assertEqual(sum(row["tool"] == "read_method" for row in result["tool_trace"]), 2)
+
     def test_resumed_stack_feedback_starts_with_focused_evidence(self):
         self.ws.create_text_file("smali/example/Screen.smali", ".method public onTick()V\n"
                                  "    .line 23\n    return-void\n.end method\n")
@@ -1029,6 +1112,251 @@ class WorkspaceTests(unittest.TestCase):
                                                      "url": "data:image/png;base64,AA=="}}]}]
         self.assertIsNone(feature_agent._behavior_budget_rescue(
             session, tool_definitions(False), messages))
+
+    def _runtime_rescue_fixture(self, *, launch_failed=True):
+        name = "smali/example/app/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            ".class public Lexample/app/Screen;\n"
+            ".method private saveState()V\n    .locals 2\n"
+            "    nop\n"
+            "    invoke-virtual {p0, v0}, Landroid/app/Activity;->"
+            "getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;\n"
+            "    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("original.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {"package": "example.app"}, lambda _: None, None)
+        session.request = "让旧应用保留每个项目的勾选状态，冷启动后恢复，并保持重置功能。"
+        first = session.workspace.read_text(name)
+        session.workspace.replace_text(name, first["sha256"], "    nop", "    const/4 v1, 0x0")
+        session.artifact = self.root / "signed.apk"
+        session.artifact.write_bytes(b"current signed build")
+        candidate_sha = digest(session.artifact.read_bytes())
+        session.build_report = {"sha256": candidate_sha}
+        session.built_revision = session.workspace.revision
+        session.build_count = session.successful_build_count = 1
+        session.trace.append({"tool": "build_apk", "arguments": {}, "ok": True,
+                              "result": {"sha256": candidate_sha,
+                                         "changed_files": session.changes()}})
+        receipt = {"candidate_sha256": candidate_sha, "row": {
+            "sha256": candidate_sha, "install": "passed",
+            "device": {"installed_sha256": candidate_sha}}}
+        encoded = json.dumps(receipt, ensure_ascii=False).encode("utf-8")
+        receipt_name = f"behavior-precheck-{candidate_sha}.json"
+        (self.root / receipt_name).write_bytes(encoded)
+        session.trace.append({"tool": "behavior_precheck", "arguments": {
+            "candidate_sha256": candidate_sha}, "ok": True, "result": {
+                "status": "failed", "candidate_sha256": candidate_sha,
+                "launch": "failed" if launch_failed else "passed",
+                "receipt": receipt_name, "receipt_sha256": digest(encoded)}})
+        session.trace.append({"tool": "read_runtime_evidence", "arguments": {},
+                              "ok": True, "result": {
+                                  "package": "example.app", "scope": "package-pids-only",
+                                  "candidate_sha256": candidate_sha,
+                                  "installed_sha256": candidate_sha,
+                                  "fresh_log_before_launch": True,
+                                  "log": "FATAL EXCEPTION: main\n"
+                                         "Process: example.app, PID: 123\n"
+                                         "java.lang.VerifyError: "
+                                         "example.app.Screen.saveState() failed to verify"}})
+        return session, name, source
+
+    def test_runtime_crash_budget_rescue_edits_and_builds(self):
+        for launch_failed in (True, False):
+            with self.subTest(launch_failed=launch_failed):
+                session, name, source = self._runtime_rescue_fixture(
+                    launch_failed=launch_failed)
+                session.model_usage["total_tokens"] = 28_000
+                session.last_agent_prompt_tokens = 8_000
+                session.last_agent_request_chars = 12_000
+                seen = []
+
+                def model(_url, payload, _key, **kwargs):
+                    seen.append(payload)
+                    evidence = json.loads(payload["messages"][1]["content"])
+                    self.assertEqual(evidence["request"], session.request)
+                    self.assertEqual(evidence["candidate_sha256"],
+                                     session.build_report["sha256"])
+                    self.assertEqual(len(evidence["current_methods"]), 1)
+                    self.assertIn("VerifyError", evidence["crash_log"])
+                    self.assertEqual({row["function"]["name"]
+                                      for row in payload["tools"]},
+                                     {"read_method", "replace_text", "replace_lines",
+                                      "build_apk", "finish", "expand_scope"})
+                    self.assertGreaterEqual(payload["max_tokens"], 1536)
+                    kwargs["observe_usage"]({"prompt_tokens": 2_000,
+                                              "completion_tokens": 240,
+                                              "total_tokens": 2_240}, "stub", None)
+                    actions = [("replace_text", {"path": name,
+                        "sha256": digest(source.read_bytes()),
+                        "old": "invoke-virtual {p0, v0}",
+                        "new": "invoke-virtual {p0, v0, v1}"}),
+                        ("build_apk", {}),
+                        ("finish", {"outcome": "needs_input",
+                                    "summary": "已修复启动崩溃，仍需重新验证原需求"})]
+                    return {"role": "assistant", "content": "", "tool_calls": [
+                        {"id": str(index), "function": {"name": tool,
+                            "arguments": json.dumps(args)}}
+                        for index, (tool, args) in enumerate(actions)]}
+
+                def build():
+                    session.build_count += 1
+                    session.artifact.write_bytes(b"second signed build")
+                    session.build_report = {"sha256": digest(session.artifact.read_bytes())}
+                    session.built_revision = session.workspace.revision
+                    return {"built": True, "sha256": session.build_report["sha256"]}
+
+                messages = [{"role": "system", "content": "original system"},
+                            {"role": "user", "content": session.request},
+                            {"role": "assistant", "content": "old exploration " * 1300}]
+                with (patch("feature_agent._request", side_effect=model),
+                      patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"}),
+                      patch.object(session, "build", side_effect=build)):
+                    _loop(session, messages, tool_definitions(False),
+                          {"url": "http://local", "model": "stub", "key": ""},
+                          lambda _: None)
+                self.assertEqual(len(seen), 1)
+                self.assertIn("{p0, v0, v1}", source.read_text(encoding="utf-8"))
+                self.assertEqual(session.outcome["outcome"], "needs_input")
+                self.assertEqual(sum(bool(row.get("runtime_budget_rescue"))
+                                     for row in session.trace), 1)
+                self.assertEqual(session.model_request_metrics[0]["compaction"],
+                                 "runtime-early")
+
+    def test_runtime_crash_rescue_requires_fresh_bound_current_evidence(self):
+        for variant in ("stale_source", "stale_artifact", "receipt", "no_log",
+                        "old_log", "wrong_package", "wrong_pid", "image", "already",
+                        "intervening_build"):
+            with self.subTest(variant=variant):
+                session, _, source = self._runtime_rescue_fixture()
+                messages = [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request}]
+                if variant == "stale_source":
+                    source.write_text(source.read_text(encoding="utf-8") + "# changed\n",
+                                      encoding="utf-8")
+                elif variant == "stale_artifact":
+                    session.artifact.write_bytes(b"different bytes")
+                elif variant == "receipt":
+                    path = self.root / session.trace[-2]["result"]["receipt"]
+                    path.write_text("{}", encoding="utf-8")
+                elif variant == "no_log":
+                    session.trace.pop()
+                elif variant == "old_log":
+                    session.trace[-1]["result"]["fresh_log_before_launch"] = False
+                elif variant == "wrong_package":
+                    session.trace[-1]["result"]["package"] = "other.app"
+                elif variant == "wrong_pid":
+                    session.trace[-1]["result"]["log"] = (
+                        "FATAL EXCEPTION: main\nProcess: other.app, PID: 123\n"
+                        "example.app.Screen.saveState()")
+                elif variant == "image":
+                    messages[1]["content"] = [{"type": "text", "text": session.request},
+                                              {"type": "image_url", "image_url": {
+                                                  "url": "data:image/png;base64,AA=="}}]
+                elif variant == "already":
+                    session.trace.append({"tool": "context_compaction", "arguments": {
+                        "candidate_sha256": session.build_report["sha256"]},
+                        "ok": True, "runtime_budget_rescue": True})
+                elif variant == "intervening_build":
+                    session.trace.insert(-1, {"tool": "build_apk", "arguments": {},
+                                              "ok": True, "result": {"sha256": "different"}})
+                self.assertIsNone(feature_agent._runtime_budget_rescue(
+                    session, tool_definitions(False), messages))
+
+    def test_runtime_crash_rescue_cannot_publish_unchanged_failed_candidate(self):
+        session, _, _ = self._runtime_rescue_fixture()
+        session.acceptance_steps = [{"action": "expect", "value": "packed"}]
+        session.tester = object()
+        session.prechecks[session.build_report["sha256"]] = {"status": "failed"}
+        result = session.dispatch("finish", {"outcome": "candidate",
+                                             "summary": "未经修改就声称完成"})
+        self.assertFalse(result["finished"])
+        self.assertFalse(session.finished)
+
+    def test_runtime_crash_precheck_captures_owned_pid_evidence_automatically(self):
+        session, name, _ = self._runtime_rescue_fixture()
+        session.trace.clear()
+        session.artifact = None
+        session.build_report = None
+        session.built_revision = None
+        session.build_count = session.successful_build_count = 0
+        session.acceptance_steps = [{"action": "expect", "value": "packed"}]
+        candidate_sha = digest(b"new signed candidate")
+
+        class Tester:
+            def runtime_evidence(self):
+                return {"package": "example.app", "scope": "package-pids-only",
+                        "candidate_sha256": candidate_sha,
+                        "installed_sha256": candidate_sha,
+                        "fresh_log_before_launch": True,
+                        "log": "FATAL EXCEPTION: main\n"
+                               "Process: example.app, PID: 123\n"
+                               "java.lang.VerifyError: example.app.Screen.saveState()"}
+
+        session.tester = Tester()
+        seen = []
+
+        def build():
+            session.artifact = self.root / "new-signed.apk"
+            session.artifact.write_bytes(b"new signed candidate")
+            session.build_report = {"sha256": candidate_sha}
+            session.built_revision = session.workspace.revision
+            session.build_count = session.successful_build_count = 1
+            return {"built": True, "sha256": candidate_sha,
+                    "changed_files": session.changes()}
+
+        def precheck():
+            receipt = {"candidate_sha256": candidate_sha, "row": {
+                "sha256": candidate_sha, "install": "passed",
+                "device": {"installed_sha256": candidate_sha}}}
+            encoded = json.dumps(receipt).encode("utf-8")
+            receipt_name = f"behavior-precheck-{candidate_sha}.json"
+            (self.root / receipt_name).write_bytes(encoded)
+            return {"status": "failed", "candidate_sha256": candidate_sha,
+                    "launch": "failed", "receipt": receipt_name,
+                    "receipt_sha256": digest(encoded)}
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            if len(seen) == 1:
+                tool, args = "read_method", {"path": name, "method": "saveState()V"}
+            else:
+                self.assertIn("PID 日志", json.dumps(payload["messages"], ensure_ascii=False))
+                tool, args = "finish", {"outcome": "analysis",
+                                        "summary": "已取得本次候选运行错误，继续修复"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(seen)), "function": {"name": tool,
+                                              "arguments": json.dumps(args)}}]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"}),
+              patch.object(session, "build", side_effect=build),
+              patch.object(session, "precheck_current_candidate", side_effect=precheck)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request}],
+                  tool_definitions(True),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(any(row["tool"] == "read_runtime_evidence" and
+                            row.get("automatic_checkpoint") for row in session.trace))
+
+    def test_runtime_crash_rescue_unsafe_budget_falls_back_to_draft(self):
+        session, _, _ = self._runtime_rescue_fixture()
+        session.model_usage["total_tokens"] = 49_000
+        session.last_agent_prompt_tokens = 8_000
+        session.last_agent_request_chars = 12_000
+        with (patch("feature_agent._request", side_effect=AssertionError(
+                "No unsafe model request")),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"})):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request},
+                            {"role": "assistant", "content": "large prior context " * 2000}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertFalse(any(row.get("runtime_budget_rescue") for row in session.trace))
 
     def _preedit_rescue_fixture(self, *, injected=False):
         name = "smali/example/Search.smali"
