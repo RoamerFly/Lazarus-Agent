@@ -21,7 +21,7 @@
 
 ## 本地验证
 
-当前本机桌面版 v0.6.53 已完成[通用事件方法导航的离线回归、便携自检和受控启动](docs/validation/2026-12-04-v0653-navigation.md)。v0.6.52 用 Sensor Readout 2.4 [跑通离线修复和 Android 16 独立重装](docs/validation/2026-12-04-v0652-engineering.md)，但同版[受控 Flash 功能改造](docs/validation/2026-12-04-v0652-open-feature-flash.md)仍在第 7 步失败；v0.6.53 尚未真实模型复测。异机 Windows 和 ARM64 真机也尚待验证。
+当前本机桌面版 v0.6.53 已完成[通用事件方法导航的离线回归、便携自检和受控启动](docs/validation/2026-12-04-v0653-navigation.md)，净化便携副本也在同机通过自检与启动。v0.6.52 用 Sensor Readout 2.4 [跑通离线修复和 Android 16 独立重装](docs/validation/2026-12-04-v0652-engineering.md)。v0.6.53 的[受控 Flash 功能改造](docs/validation/2026-12-04-v0653-open-feature-flash.md)仍在第 7 步失败，候选只作为待验证草稿；异机 Windows 和 ARM64 真机尚待验证。
 
 参赛工程的下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。
 

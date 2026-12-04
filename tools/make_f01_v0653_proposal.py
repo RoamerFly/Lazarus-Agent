@@ -50,6 +50,9 @@ FILES = {
     "sensor_independent": "build/f01-v0652-sensor-functional/receipt.json",
     "flash_trial": "build/f01-v0652-open-feature-flash/receipt.json",
     "flash_acceptance": "build/f01-v0652-open-feature-flash/acceptance.json",
+    "flash53_trial": "build/f01-v0653-open-feature-flash/receipt.json",
+    "flash53_acceptance": "build/f01-v0653-open-feature-flash/acceptance.json",
+    "flash53_candidate": "build/f01-v0653-open-feature-flash/candidate.apk",
     "p1b": "docs/validation/f01-p1b/results.json",
 }
 EXPECTED = {
@@ -62,6 +65,9 @@ EXPECTED = {
     "sensor_independent": "7037551f872b3fae45440e51ae7c0379e4fca92760129295a22085bc8735410d",
     "flash_trial": "23352b14f1b7c7365ca84bc506c6745706a50b04709e2a0d5aed10cf98d81c27",
     "flash_acceptance": "7e5d63f9b4eee5e271779e8ac8cebc90bb748d0693792533931f030b9a3c2876",
+    "flash53_trial": "11146d9b05113790448b969f02173dd43df08269e71406b0aec3d8e70ca37e0f",
+    "flash53_acceptance": "c83bb1c31085ccc3290aa2907d2ee6e624797bc39154568509961778780730da",
+    "flash53_candidate": "12fb66e0648907e2ee154662ccd0b1ceed2effbe181bd85f1d9b84a375088707",
     "p1b": "801090c1376e403b1e4a16c0d88d6635c869756320a4257c33e2a452e472265a",
 }
 SOURCE_DOCS = (
@@ -94,13 +100,16 @@ def checked_evidence() -> dict:
 
     data = {name: json.loads((ROOT / FILES[name]).read_text(encoding="utf-8"))
             for name in ("portable", "desktop", "sensor_workbench", "sensor_independent",
-                         "flash_trial", "flash_acceptance", "p1b")}
+                         "flash_trial", "flash_acceptance", "flash53_trial",
+                         "flash53_acceptance", "p1b")}
     portable = data["portable"]
     desktop = data["desktop"]
     sensor = data["sensor_workbench"]
     independent = data["sensor_independent"]
     flash = data["flash_trial"]
     acceptance = data["flash_acceptance"]
+    flash53 = data["flash53_trial"]
+    acceptance53 = data["flash53_acceptance"]
     p1b = data["p1b"]
     if not (portable["exe_sha256"] == EXPECTED["exe"]
             and portable["files_verified"] == 1261
@@ -151,6 +160,45 @@ def checked_evidence() -> dict:
     if not (seventh["value"] == "On loan: 2"
             and any(node.get("text") == "On loan: 3" for node in seventh["observed"])):
         raise ValueError("Flash step 7 observation changed")
+    if not (flash53["exe_sha256"] == EXPECTED["exe"]
+            and flash53["case_sha256"] == flash["case_sha256"]
+            and flash53["source_sha256"] == flash["source_sha256"]
+            and flash53["target_api"] == 36
+            and flash53["model"] == "deepseek-flash"
+            and flash53["model_call_cap"] == 8
+            and flash53["model_token_cap"] == 50000
+            and flash53["relay"]["calls"] == 6
+            and flash53["model_usage"]["total_tokens"] == 44190
+            and flash53["build_count"] == 2
+            and flash53["outcome"] == "needs_input" and flash53["draft"]
+            and flash53["candidate_sha256"] == EXPECTED["flash53_candidate"]
+            and flash53["acceptance_sha256"] == EXPECTED["flash53_acceptance"]
+            and flash53["acceptance_status"] == "incomplete"
+            and flash53["workbench_acceptance_passed"] is False
+            and flash53["cleanup_ok"] and flash53["cleanup"]["relay_closed"]
+            and flash53["cleanup"]["exe_cleared"] and flash53["cleanup"]["adb_clear"]):
+        raise ValueError("v0.6.53 real Flash trial evidence does not support the PDF")
+    if not (acceptance53["status"] == "incomplete"
+            and acceptance53["targets"] == [36]
+            and len(acceptance53["steps"]) == 15
+            and acceptance53["input_sha256"] == flash53["source_sha256"]
+            and acceptance53["candidate_sha256"] == EXPECTED["flash53_candidate"]
+            and len(acceptance53["rows"]) == 1
+            and acceptance53["rows"][0]["api"] == 36):
+        raise ValueError("v0.6.53 independent Flash acceptance changed")
+    candidate53 = acceptance53["rows"][0]["candidate"]
+    steps53 = candidate53["steps"]
+    if not (candidate53["install"] == "passed"
+            and candidate53["launch"] == "passed"
+            and candidate53["function"] == "failed"
+            and candidate53["device"]["installed_sha256"] == EXPECTED["flash53_candidate"]
+            and len(steps53) == 7
+            and all(step["status"] == "passed" for step in steps53[:6])
+            and steps53[6]["action"] == "expect"
+            and steps53[6]["value"] == "On loan: 2"
+            and steps53[6]["status"] == "failed"
+            and any(node.get("text") == "On loan: 3" for node in steps53[6]["observed"])):
+        raise ValueError("v0.6.53 Flash step 7 observation changed")
     counts = p1b["counts"]
     if not (p1b["app_version"] == "0.6.15" and p1b["target_api"] == 36
             and p1b["joint_gate"] is False
@@ -303,7 +351,7 @@ def build_story(data: dict) -> list:
                      "若线索不足，Agent 可扩大工具范围。这些机制没有写死具体应用名或“汉化”等需求类型。")
     story.append(box("<b>当前验证级别：</b>已在自有雨伞借还 APK 上离线找到 setOnClickListener 与两个"
                      "lambda$onCreate 候选；两处点击文字的首轮证据约 3,229 字符。"
-                     "这证明代码导航有输出，不证明 v0.6.53 的真实模型已经完成行为修改。", PALE))
+                     "同版真实 Flash 试验随后运行，但行为验收仍在第 7 步失败；静态线索不能替代功能验证。", PALE))
     story += section("三个面向评审的技术点")
     story.append(grid(["目标版本驱动", "可控工具调用", "证据绑定验收"], [[
         "同一 APK 可选择目标版本；安装策略与运行环境按版本检查。",
@@ -316,15 +364,16 @@ def build_story(data: dict) -> list:
     story += heading("02 / 可复核结果", "能力、失败与证据放在同一页",
                      "以下数字均来自冻结回执或版本记录；不同版本的结果不混作同一次验收。")
     story.append(grid(["范围", "结果", "结论"], [
-        ["v0.6.53<br/>桌面入口", "Python 328 项通过、2 项因 Windows 符号链接权限跳过；前端 13 项通过。便携环境 1,261 个文件匹配，EXE 自检及 Java/ADB/Apktool 退出 0。受控窗口与 API 启动复测通过。", "工程可启动；未做本版真实模型功能改造验收。"],
+        ["v0.6.53<br/>桌面入口", "Python 328 项通过、2 项因 Windows 符号链接权限跳过；前端 13 项通过。便携环境 1,261 个文件匹配，EXE 自检及 Java/ADB/Apktool 退出 0。受控窗口与 API 启动复测通过。", "工程可启动；功能结果见同版独立验收。"],
+        ["v0.6.53<br/>真实 Flash", "冻结雨伞借还需求：6 次请求、44,190 tokens、2 次签名构建。候选在 API 36 安装、启动；15 步验收的第 7 步期望 On loan: 2，实际仍为 On loan: 3。", "功能未通过；结果为待补充反馈，候选保留为草稿。设备与候选哈希一致。"],
         ["v0.6.52<br/>Sensor Readout", "原版在 API 36 x86_64 拒装；工作台离线修复后安装、启动、导出。独立新模拟器重装同一 APK，进入 ReadoutActivity，目标进程日志未见致命崩溃。模型调用 0。", "已通过该旧包的兼容路径；未验证传感器数据准确性或 ARM64 真机。"],
-        ["v0.6.52<br/>开放功能改造", "DeepSeek Flash 7 次请求、45,593 tokens、2 次签名构建。候选能安装启动；15 步验收的第 7 步期望 On loan: 2，实际仍为 On loan: 3。", "功能未完成；Agent 请求补充反馈，候选保留为待验证草稿。"],
+        ["v0.6.52<br/>历史 Flash", "同一冻结需求此前运行 7 次请求、45,593 tokens、2 次签名构建；候选同样在第 7 步未达到 On loan: 2。", "两版均未完成该功能；v0.6.53 的静态导航尚未转化为行为成功。"],
         ["历史 P1B<br/>v0.6.15", "冻结评测：正例 16/18、主案例 2/3、反例拒绝 6/6 且误验收 0/6、留出样本 3/3。", "联合门槛未通过；它是历史基线，不是 v0.6.53 成功率。"],
     ], [97, 266, 136], padding=7))
     story += section("如何解读这些结果")
     story.append(box("<b>已证实：</b>旧包的一个明确安装障碍能被离线修复，并在 Android 16 模拟器独立重装。<br/>"
-                     "<b>仍需攻克：</b>开放式功能修改中的事件回调定位、代码改动与完整行为验收。"
-                     "v0.6.53 的导航改进尚未经过真实模型复测。", MINT))
+                     "<b>仍需攻克：</b>开放式功能修改中的正确回调定位与行为代码改动。"
+                     "v0.6.53 已做限额真实模型试验，但最终行为验收未通过。", MINT))
     story += [Spacer(1, 13), para("<b>桌面检查注记：</b>首次脚本仅采样一次 WebView2 进程而退出 1；改为最长 12 秒轮询后，隔离目录复测观察到窗口、API 和子进程就绪，正常退出并清理。此记录不等于视觉布局验收。", "small")]
     story.append(PageBreak())
 
@@ -341,14 +390,15 @@ def build_story(data: dict) -> list:
     story.append(grid(["证据", "位置与作用"], [
         ["当前 EXE / 环境", "dist/Lazarus-Agent.exe；build/portable-env-0653.json；build/desktop-0653-retry.json"],
         ["兼容案例", "build/f01-v0652-sensor-offline/receipt.json；build/f01-v0652-sensor-functional/receipt.json"],
-        ["功能挑战", "build/f01-v0652-open-feature-flash/receipt.json 与 acceptance.json"],
+        ["当前功能试验", "build/f01-v0653-open-feature-flash/receipt.json、acceptance.json 与 candidate.apk"],
+        ["历史功能对照", "build/f01-v0652-open-feature-flash/receipt.json 与 acceptance.json"],
         ["冻结评测", "docs/validation/f01-p1b/results.json；版本说明见 docs/validation/"],
     ], [111, 388], padding=6, body_style="path"))
     story += section("交付边界与下一轮验收",
                      "当前便携自检是在开发机上移除开发 SDK / Java 路径影响后进行；尚未在另一台真正空环境 Windows 机器复验。"
                      "Android 16 独立验证使用 x86_64 模拟器，ARM64 真机尚未完成同版验收。"
-                     "下一轮应固定 APK、任务和预算，以真实模型验证 v0.6.53 的事件导航能否导向正确回调，"
-                     "并以目标设备完整行为步骤作为通过条件。")
+                     "v0.6.53 冻结任务的真实 Flash 试验已完成，仍未通过功能步骤。下一轮应围绕错误回调"
+                     "与行为代码改动补强通用流程，保持 APK、任务、预算和独立验收标准可比。")
     story.append(box("<b>材料身份：</b>本文件是当前版本的 F01 补充方案候选；不替代赛事官方表格或终评材料。"
                      "本地证据哈希随附于同目录 JSON 清单。", PALE))
     return story
@@ -383,7 +433,7 @@ def main() -> None:
         "pdf_sha256": sha256(OUT_PDF),
         "evidence": {FILES[name]: EXPECTED[name] for name in FILES},
         "source_documents": {rel: sha256(ROOT / rel) for rel in SOURCE_DOCS},
-        "limitations": ["v0.6.53 未完成真实模型功能改造验收", "未完成异机空环境 Windows 复验",
+        "limitations": ["v0.6.53 真实模型功能改造验收未通过", "未完成异机空环境 Windows 复验",
                         "未完成 ARM64 真机同版复验", "Sensor Readout 传感器数值准确性未验收"],
     }
     OUT_MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
