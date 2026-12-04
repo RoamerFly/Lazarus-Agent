@@ -1184,10 +1184,14 @@ class WorkspaceTests(unittest.TestCase):
         session.last_agent_request_chars = 12_000
         offered = []
         remaining_after_full_reply = []
+        original_task = json.dumps({"request": session.request, "target_api": 36,
+                                    "package": {"name": "example"},
+                                    "acceptance_steps": ["search for a partial name"]})
 
         def model(_url, payload, _key, **kwargs):
             offered.append({row["function"]["name"] for row in payload["tools"]})
             if len(offered) == 1:
+                self.assertNotEqual(payload["messages"][0]["content"], feature_agent.PROMPT)
                 self.assertGreaterEqual(payload["max_tokens"], 1536)
                 kwargs["observe_usage"]({"prompt_tokens": 2000,
                                           "completion_tokens": payload["max_tokens"],
@@ -1199,6 +1203,10 @@ class WorkspaceTests(unittest.TestCase):
                     "id": "expand", "function": {"name": "expand_scope",
                                               "arguments": json.dumps({
                                                   "reason": "当前方法缺少调用方，需要恢复完整工具继续定位"})}}]}
+            self.assertEqual(payload["messages"][0]["content"], feature_agent.PROMPT)
+            self.assertEqual(payload["messages"][1]["content"], original_task)
+            self.assertTrue(any(session.request in str(row.get("content", ""))
+                                for row in payload["messages"]))
             kwargs["observe_usage"]({"prompt_tokens": 2000, "completion_tokens": 100,
                                       "total_tokens": 2100}, "stub", None)
             return {"role": "assistant", "content": "", "tool_calls": [{
@@ -1207,8 +1215,8 @@ class WorkspaceTests(unittest.TestCase):
 
         with (patch("feature_agent._request", side_effect=model),
               patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"})):
-            _loop(session, [{"role": "system", "content": "rules"},
-                            {"role": "user", "content": session.request}],
+            _loop(session, [{"role": "system", "content": feature_agent.PROMPT},
+                            {"role": "user", "content": original_task}],
                   tool_definitions(False),
                   {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
         self.assertEqual(len(offered), 2)

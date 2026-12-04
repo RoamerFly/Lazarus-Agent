@@ -1042,7 +1042,7 @@ def _preedit_budget_rescue(session, definitions, messages):
     chosen method is a navigation hypothesis, not proof of the behavior path.
     """
     workspace = session._workspace
-    if (workspace is None or workspace.revision != 0 or session.build_count or
+    if (workspace is None or session.focused_stack or workspace.revision != 0 or session.build_count or
             session.artifact is not None or session.changes() or
             not isinstance(session.request, str) or not session.request.strip() or
             any(row.get("preedit_budget_rescue") and
@@ -1118,6 +1118,9 @@ def _preedit_budget_rescue(session, definitions, messages):
 def _loop(session, messages, definitions, config, progress):
     from model_feedback import text_context_size
 
+    original_system = messages[0]["content"]
+    original_task = dict(messages[1])
+    restore_preedit_context = False
     call_ids = set()
     thinking = (urlsplit(config["url"]).hostname == "api.deepseek.com" and
                 config["model"] in {"deepseek-flash", "deepseek-v4-pro"} and
@@ -1131,6 +1134,12 @@ def _loop(session, messages, definitions, config, progress):
                          f"本轮模型预算上限为 {model_cap} tokens。请优先完成可验证的最小修改；"
                          "不要重复读取已在当前对话中显示的同一方法。"})
     for round_number in range(MAX_ROUNDS):
+        if restore_preedit_context:
+            # The compact prompt is for one model reply. Restore the caller's
+            # general rules and initial task evidence before any continuation.
+            messages[0]["content"] = original_system
+            messages.insert(1, dict(original_task))
+            restore_preedit_context = False
         token_limit = (min(model_cap, MAX_FOCUSED_MODEL_TOKENS)
                        if session.focused_stack and session.build_count == 0 else model_cap)
         if (not session.focused_stack and
@@ -1254,6 +1263,7 @@ def _loop(session, messages, definitions, config, progress):
                     allowed = {tool["function"]["name"] for tool in offered}
                     session.implementation_scope_active = True
                     request_compaction = "preedit-early"
+                    restore_preedit_context = True
                     progress("已定位当前方法，提前收敛证据并尝试实施")
             if request_compaction is None and session.model_usage["total_tokens"] + projected >= token_limit:
                 rescue = _behavior_budget_rescue(session, definitions, messages)
@@ -1283,6 +1293,7 @@ def _loop(session, messages, definitions, config, progress):
                             session.behavior_recovery_gate_active = True
                         else:
                             session.implementation_scope_active = True
+                            restore_preedit_context = True
                         request_max_tokens = min(1536, remaining - rescue_projected - 512)
                         request_compaction = rescue_kind
                         progress("行为预检失败，使用精简证据尝试一次续修" if rescue_kind == "behavior"
