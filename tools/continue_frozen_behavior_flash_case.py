@@ -198,7 +198,8 @@ def _failed_behavior(report: dict, steps: list[dict], source_sha: str,
 
 
 def preflight(feedback_path: Path, out: Path,
-              signing_manifest: Path) -> tuple[dict, dict, dict, dict]:
+              signing_manifest: Path, *,
+              current_exe_path: Path | None = None) -> tuple[dict, dict, dict, dict]:
     """Verify immutable files without touching the model or any device."""
     feedback_path, out = feedback_path.resolve(), out.resolve()
     build_root = (ROOT / "build").resolve()
@@ -264,7 +265,8 @@ def preflight(feedback_path: Path, out: Path,
                     frozen["previous_exe_sha256"])
     if old_exe.name != "Lazarus-Agent.exe" or receipt.get("exe_sha256") != frozen["previous_exe_sha256"]:
         raise ValueError("Previous receipt is not bound to its packaged EXE")
-    _file(EXE, frozen["current_exe_sha256"])
+    checked_exe = Path(current_exe_path) if current_exe_path is not None else EXE
+    _file(checked_exe, frozen["current_exe_sha256"])
     if not ADB.is_file() or not APKTOOL.is_file() or not JAVA.is_dir() or not LAB.is_dir():
         raise ValueError("Packaged tools or private Android lab are missing")
     job_dir = previous / "storage/data/jobs" / job
@@ -308,7 +310,7 @@ def preflight(feedback_path: Path, out: Path,
                 "previous_acceptance_sha256": sha(report_path),
                 "previous_candidate_sha256": sha(previous / "candidate.apk"),
                 "previous_trace_sha256": sha(trace_path), "previous_state_sha256": sha(state_path),
-                "previous_exe_sha256": sha(old_exe), "current_exe_sha256": sha(EXE),
+                "previous_exe_sha256": sha(old_exe), "current_exe_sha256": sha(checked_exe),
                 "source_sha256": sha(source), "target_api": 36,
                 "job_id": job, "prior_candidate_id": candidate_id,
                 "failed_step": frozen["failed_step"],
@@ -380,7 +382,8 @@ def copy_frozen_job(out: Path, metadata: dict, inputs: dict) -> Path:
         raise
 
 
-def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path) -> int:
+def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path, *,
+          resume_analysis_id: str | None = None) -> int:
     """Execute only after a successful file-only preflight and explicit --live."""
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=SCRIPT_ROOT).strip():
         raise RuntimeError("Commit the frozen runner and feedback JSON before a live trial")
@@ -474,17 +477,33 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         previous_id = metadata["prior_candidate_id"]
         state = json.loads(request(base, f"/api/jobs/{job}", token))
         prior = (state.get("feature_candidates") or {}).get(previous_id) or {}
+        expected_draft = resume_analysis_id or previous_id
         if (state.get("status") != "ready" or state.get("latest_feature_candidate") != previous_id or
-                state.get("last_feature_draft") != previous_id or
+                state.get("last_feature_draft") != expected_draft or
                 prior.get("sha256") != metadata["previous_candidate_sha256"] or
                 prior.get("source_sha256") != metadata["source_sha256"]):
             raise RuntimeError("Copied workbench job lost the frozen draft")
+        if resume_analysis_id is not None:
+            _file(out / "storage/data/jobs" / job / "feature-candidates" /
+                  resume_analysis_id / "agent-trace.json",
+                  metadata["analysis_trace_sha256"])
         _file(EXE, metadata["current_exe_sha256"])
         body = feedback_body(frozen, metadata, inputs)
+        if resume_analysis_id is not None:
+            body.update(reuse_feedback=True, resume_draft_id=resume_analysis_id)
         receipt["runtime_context_sha256"] = hashlib.sha256(json.dumps(
             inputs["runtime"], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         request(base, f"/api/jobs/{job}/message", token,
                 json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        if resume_analysis_id is not None:
+            submitted = json.loads(request(base, f"/api/jobs/{job}", token))
+            users = [item for item in submitted.get("messages") or []
+                     if isinstance(item, dict) and item.get("role") == "user"]
+            latest_user = users[-1] if users else {}
+            if (latest_user.get("base_sha256") != metadata["previous_candidate_sha256"] or
+                    latest_user.get("acceptance_steps") != inputs["steps"] or
+                    latest_user.get("acceptance_targets") != [metadata["target_api"]]):
+                raise RuntimeError("Analysis continuation did not select the signed candidate")
         state = wait_job(base, token, job, process)
         receipt["status"] = state.get("status")
         receipt["last_message"] = (state.get("messages") or [{}])[-1].get("text", "")[:1200]
