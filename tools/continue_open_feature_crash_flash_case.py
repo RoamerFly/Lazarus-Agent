@@ -2,8 +2,10 @@
 
 The first round and its independent acceptance are immutable inputs. This
 runner copies the same workbench job, sends a bounded package-scoped crash log
-back through the normal dialog, and records the resulting candidate. It has
-no APK-specific repair instructions. ``--preflight`` never reads a model key.
+back through the normal dialog, and records the resulting candidate. Schema 2
+binds the old and current EXE separately and dry-runs old text edits through
+the current decoder. It has no APK-specific repair instructions. ``--preflight``
+never reads a model key.
 """
 from __future__ import annotations
 
@@ -34,6 +36,8 @@ FIELDS = {
     "job_id", "candidate_id", "crash_marker", "model", "additional_call_cap",
     "additional_token_threshold", "feedback_text",
 }
+FIELDS_V2 = FIELDS | {"previous_exe_copy", "previous_exe_sha256",
+                      "current_exe_sha256"}
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 ID = re.compile(r"[0-9a-f]{32}\Z")
 MAX_EXTRA_CALLS = 5
@@ -70,6 +74,34 @@ def validate_copied_job(copied_job: Path, metadata: dict) -> None:
     _checked_file(copied_job / "state.json", metadata["first_state_sha256"])
     _checked_file(copied_job / "feature-candidates" / metadata["prior_candidate_id"] /
                   "agent-trace.json", metadata["first_trace_sha256"])
+
+
+def replay_frozen_draft(source: Path, trace_path: Path, expected_hash: str) -> list[dict]:
+    """Dry-run the same editor replay against the source, with no build or model.
+
+    The runner's normal launch environment does not apply during preflight.
+    Select only this EXE's bundled decoder dependencies and restore the caller's
+    environment afterward. ``_resume_draft`` itself compares changed-file hashes
+    to the frozen trace and rejects stale or altered edits.
+    """
+    from feature_agent import Session, _resume_draft
+
+    values = {"REVIVER_APKTOOL_JAR": str(APKTOOL),
+              "REVIVER_JAVA_HOME": str(JAVA), "REVIVER_SDK": str(SDK),
+              "REVIVER_TEMP_ROOT": str(ROOT / "build")}
+    prior = {name: os.environ.get(name) for name in values}
+    try:
+        os.environ.update(values)
+        session = Session(None, source, ROOT / "build" / "frozen-dryrun.apk", None,
+                          36, {"sha256": expected_hash}, lambda _message: None, None)
+        with session.stack:
+            return _resume_draft(session, trace_path, expected_hash)
+    finally:
+        for name, value in prior.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def scoped_crash_context(trace: dict, candidate_sha: str, package: str,
@@ -136,7 +168,9 @@ def preflight(feedback_path: Path, out: Path,
     if not feedback_path.is_relative_to(ROOT) or not feedback_path.is_file():
         raise ValueError("Frozen crash-feedback file must be in the repository")
     feedback = json.loads(feedback_path.read_text(encoding="utf-8"))
-    if not isinstance(feedback, dict) or set(feedback) != FIELDS or feedback.get("schema") != 1:
+    if (not isinstance(feedback, dict) or
+            (feedback.get("schema"), set(feedback)) not in
+            ((1, FIELDS), (2, FIELDS_V2))):
         raise ValueError("Unsupported frozen crash-feedback schema")
     if (feedback["model"] != "deepseek-flash" or
             type(feedback["additional_call_cap"]) is not int or
@@ -164,7 +198,19 @@ def preflight(feedback_path: Path, out: Path,
                                   feedback["baseline_receipt_sha256"])
     if first.get("baseline_receipt_sha256") != feedback["baseline_receipt_sha256"]:
         raise ValueError("First round does not bind the frozen original-APK baseline")
-    case, source, base = first_preflight(case_path, out, first.get("exe_sha256"),
+    prior_exe = first.get("exe_sha256")
+    if feedback["schema"] == 2:
+        if prior_exe != feedback["previous_exe_sha256"]:
+            raise ValueError("First-round receipt does not bind the frozen previous EXE")
+        previous_copy = _frozen_path(feedback["previous_exe_copy"], build_root)
+        if previous_copy.name != "Lazarus-Agent.exe":
+            raise ValueError("Frozen previous EXE is invalid")
+        _checked_file(previous_copy, feedback["previous_exe_sha256"])
+        current_exe = feedback["current_exe_sha256"]
+        _checked_file(EXE, current_exe)
+    else:
+        current_exe = prior_exe
+    case, source, base = first_preflight(case_path, out, current_exe,
                                          baseline_path, allow_unpushed)
     if (first.get("case_sha256") != feedback["case_sha256"] or
             first.get("source_sha256") != case["source_sha256"] or
@@ -216,6 +262,8 @@ def preflight(feedback_path: Path, out: Path,
     package = state["package"]["package"]
     runtime = scoped_crash_context(trace, feedback["first_candidate_sha256"],
                                    package, feedback["crash_marker"])
+    replay = (replay_frozen_draft(source, trace_path, case["source_sha256"])
+              if feedback["schema"] == 2 else None)
     metadata = {"case_sha256": feedback["case_sha256"],
                 "feedback_sha256": sha(feedback_path), "exe_sha256": sha(EXE),
                 "source_sha256": sha(source), "first_receipt_sha256": sha(first_path),
@@ -230,6 +278,11 @@ def preflight(feedback_path: Path, out: Path,
                 **{name: base[name] for name in
                    ("git_head", "git_upstream", "git_upstream_ref", "git_tree",
                     "git_ahead", "git_behind", "unpublished_local_commit")}}
+    if feedback["schema"] == 2:
+        metadata.update(previous_exe_sha256=prior_exe,
+                        current_exe_sha256=base["exe_sha256"],
+                        draft_replay_changes=replay,
+                        draft_replay_verified=True)
     return feedback, case, metadata, {"prior": prior, "job_dir": job_dir,
                                       "runtime": runtime, "steps": base["steps"]}
 
@@ -287,8 +340,11 @@ def main() -> int:
                REVIVER_SDK=str(SDK), REVIVER_APKTOOL_JAR=str(APKTOOL),
                REVIVER_LAB=str(LAB), JAVA_HOME=str(JAVA),
                TEMP=str(out / "temp"), TMP=str(out / "temp"), TMPDIR=str(out / "temp"))
-    receipt = {"schema": 1, **metadata, "status": "started", "started_unix": time.time(),
-               "execution": "same packaged EXE job with bounded crash feedback"}
+    receipt = {"schema": 1, "feedback_schema": feedback["schema"], **metadata,
+               "status": "started", "started_unix": time.time(),
+               "execution": ("previous draft in current packaged EXE with bounded crash feedback"
+                             if feedback["schema"] == 2 else
+                             "same packaged EXE job with bounded crash feedback")}
     log = (out / "exe-launch.log").open("wb")
     process = None
     error = False

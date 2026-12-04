@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "case": "tools/f01-bag-checklist-case.json",
+  "case_sha256": "c1a8e859d2e9e16925383cb1bec49b015295c010a5ab0b791e82510973702a8e",
+  "baseline_receipt": "build/f01-bag-checklist-baseline-v1/baseline-receipt.json",
+  "baseline_receipt_sha256": "ce0ad274d2c6aa374ebdfa8e2b0ad80b4e7f110551484fd063a0f0acc232d077",
+  "first_round": "build/f01-v0659-bag-checklist-flash",
+  "first_receipt_sha256": "b4511991017823744698643d1fbfa26e778cca49e8f1cba19d33f93e0f5c2b26",
+  "first_acceptance_sha256": "3758cbe38d7481df89eafff7ed70213a04b97821e7079c30ca4ab2c9fac511a1",
+  "first_candidate_sha256": "b491a60260a8122a0592d771bd032c65e1f1a98a2859a03911d6aed12ee05db2",
+  "first_trace_sha256": "464371db853f6fd1f2ec9be262f122bf1948e1239ab092c4401d6f63cab722d8",
+  "first_state_sha256": "24d400123c3d4b04f7ac69d1c4d2a46480109cc8eadd477caf0816af4adccf23",
+  "previous_exe_copy": "build/f01-v0659-clean-portable/Lazarus-Agent.exe",
+  "previous_exe_sha256": "51adb36e70f38a12cd033cb28e9a5ffb08aac13ab674734fb98b3a0030e5975d",
+  "current_exe_sha256": "b8cc6425234d88e5ce81f656099941de26f640e9ae72b4dd40a60627a10a2836",
+  "job_id": "8a5ef2cb5a2146af811499f40dff3173",
+  "candidate_id": "3b6e979e477741f79e9b3d34fad9fd7f",
+  "crash_marker": "java.lang.VerifyError",
+  "model": "deepseek-flash",
+  "additional_call_cap": 5,
+  "additional_token_threshold": 30000,
+  "feedback_text": "上一轮候选 APK 在 Android 16 安装成功，但启动后未显示应用页面，工作台捕获到该应用进程的 VerifyError。请基于同一任务的原草稿和崩溃证据继续分析、修复并构建。原需求仍是让每件物品的 packed 状态在冷启动后保留，点击 Reset all 后立即清空且再次冷启动仍保持清空，同时保留原有清单、按钮和完全离线使用。请按已冻结的公开步骤验证；若未通过，请如实说明失败位置。"
+}
