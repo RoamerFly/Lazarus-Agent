@@ -21,6 +21,10 @@
     "value": "Charger: packed",
     "status": "failed"
   },
+  "signing_material": {
+    "mode": "ignored-local-hash-sidecar",
+    "files": ["lab.p12", "lab.pass"]
+  },
   "model": "deepseek-flash",
   "additional_call_cap": 5,
   "additional_token_threshold": 30000,

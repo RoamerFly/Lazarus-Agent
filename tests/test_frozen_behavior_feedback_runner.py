@@ -73,6 +73,13 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
                                               for i, s in enumerate(self.steps)]}}]})
         self.job_dir = self.previous / "storage/data/jobs" / self.job
         (self.job_dir / "feature-candidates" / self.candidate_id).mkdir(parents=True)
+        self.signing = self.previous / "storage/data/signing"
+        self.signing.mkdir(parents=True)
+        (self.signing / "lab.p12").write_bytes(b"private-signing-fixture")
+        (self.signing / "lab.pass").write_bytes(b"private-password-fixture")
+        unrelated = self.previous / "storage/data/desktop-webview2"
+        unrelated.mkdir(parents=True)
+        (unrelated / "browser-profile.bin").write_bytes(b"not-for-copy")
         (self.job_dir / "original.apk").write_bytes(self.source.read_bytes())
         (self.job_dir / "feature-candidates" / self.candidate_id /
          "candidate.apk").write_bytes(self.candidate.read_bytes())
@@ -118,6 +125,8 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
                        "job_id": self.job, "candidate_id": self.candidate_id,
                        "failed_step": {"index": 4, "action": "expect", "value": "Saved",
                                        "status": "failed"},
+                       "signing_material": {"mode": "ignored-local-hash-sidecar",
+                                            "files": ["lab.p12", "lab.pass"]},
                        "model": "deepseek-flash", "additional_call_cap": 5,
                        "additional_token_threshold": 30000,
                        "feedback_text": "Fix the frozen failing behavior"}
@@ -135,11 +144,13 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
         (self.root / "apktool.jar").write_bytes(b"apktool")
         (self.root / "java").mkdir()
         (self.root / "lab").mkdir()
+        self.manifest = self.root / "build/signing.local.json"
+        runner.write_signing_manifest(self.feedback, self.manifest)
 
     def test_preflight_is_offline_and_continues_signed_candidate(self):
         with patch.object(runner.subprocess, "run", side_effect=AssertionError("device touched")):
             _, _, metadata, inputs = runner.preflight(
-                self.feedback, self.root / "build/next")
+                self.feedback, self.root / "build/next", self.manifest)
         self.assertEqual(metadata["next_source_sha256"], digest(self.candidate))
         self.assertEqual(inputs["runtime"]["first_failed_step"]["index"], 4)
         self.assertEqual(inputs["runtime"]["first_failed_step"]["visible_text"],
@@ -148,31 +159,99 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
         self.assertIs(body["reuse_feedback"], False)
         self.assertNotIn("resume_draft_id", body)
         self.assertEqual(body["task"]["steps"], self.steps)
+        self.assertNotIn("signing_sha256", metadata)
+        self.assertNotIn(digest(self.signing / "lab.pass"), json.dumps(metadata))
+
+    def test_copy_only_job_and_signer_and_verify_copies(self):
+        _, _, metadata, inputs = runner.preflight(
+            self.feedback, self.root / "build/next", self.manifest)
+        copied = runner.copy_frozen_job(self.root / "build/next", metadata, inputs)
+        self.assertTrue((copied / "state.json").is_file())
+        self.assertEqual(digest(self.root / "build/next/storage/data/signing/lab.pass"),
+                         digest(self.signing / "lab.pass"))
+        self.assertFalse((self.root / "build/next/storage/data/desktop-webview2").exists())
+        self.assertEqual({p.name for p in
+                          (self.root / "build/next/storage/data").iterdir()},
+                         {"jobs", "signing"})
+
+    def test_copy_failure_removes_partial_private_staging(self):
+        _, _, metadata, inputs = runner.preflight(
+            self.feedback, self.root / "build/next", self.manifest)
+        original = runner.shutil.copy2
+
+        def fail_password(source, target):
+            if Path(source).name == "lab.pass":
+                raise OSError("injected copy failure")
+            return original(source, target)
+
+        with patch.object(runner.shutil, "copy2", side_effect=fail_password):
+            with self.assertRaisesRegex(OSError, "injected copy failure"):
+                runner.copy_frozen_job(self.root / "build/next", metadata, inputs)
+        self.assertFalse((self.root / "build/next").exists())
+
+    def test_copied_signer_hash_mismatch_removes_staging(self):
+        _, _, metadata, inputs = runner.preflight(
+            self.feedback, self.root / "build/next", self.manifest)
+        original = runner.shutil.copy2
+
+        def corrupt_copy(source, target):
+            result = original(source, target)
+            if Path(source).name == "lab.pass":
+                Path(target).write_bytes(b"tampered copy")
+            return result
+
+        with patch.object(runner.shutil, "copy2", side_effect=corrupt_copy):
+            with self.assertRaisesRegex(ValueError, "lab.pass"):
+                runner.copy_frozen_job(self.root / "build/next", metadata, inputs)
+        self.assertFalse((self.root / "build/next").exists())
+
+    def test_relay_setup_failure_removes_private_staging(self):
+        _, _, metadata, inputs = runner.preflight(
+            self.feedback, self.root / "build/next", self.manifest)
+        key = self.root / "key.txt"
+        key.write_text("fixture-key", encoding="utf-8")
+        fake_adb = type("Result", (), {"returncode": 0,
+                                       "stdout": b"List of devices attached\n"})()
+        with (patch.object(runner.subprocess, "check_output", return_value=b""),
+              patch.object(runner.subprocess, "run", return_value=fake_adb),
+              patch.object(runner, "ThreadingHTTPServer",
+                           side_effect=OSError("relay setup failed"))):
+            with self.assertRaisesRegex(OSError, "relay setup failed"):
+                runner._live(self.frozen, metadata, inputs,
+                             self.root / "build/next", key)
+        self.assertFalse((self.root / "build/next").exists())
+        self.assertEqual(runner.TrialRelay.key, "")
 
     def test_preflight_rejects_changed_state_and_exe(self):
         self.state.write_text(self.state.read_text(encoding="utf-8") + " ", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "state.json"):
-            runner.preflight(self.feedback, self.root / "build/next")
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
         self.state.write_text(self.state.read_text(encoding="utf-8").rstrip(), encoding="utf-8")
         self.exe.write_bytes(b"another exe")
         with self.assertRaisesRegex(ValueError, "Lazarus-Agent.exe"):
-            runner.preflight(self.feedback, self.root / "build/next")
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
+
+    def test_preflight_rejects_signer_drift(self):
+        (self.signing / "lab.pass").write_bytes(b"changed password")
+        with self.assertRaisesRegex(ValueError, "lab.pass"):
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
 
     def test_preflight_rejects_wrong_failed_step_and_budget(self):
         self.frozen["failed_step"]["index"] = 3
         write(self.feedback, self.frozen)
         with self.assertRaisesRegex(ValueError, "Explicit failed step"):
-            runner.preflight(self.feedback, self.root / "build/next")
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
         self.frozen["failed_step"]["index"] = 4
         self.frozen["additional_call_cap"] = 6
         write(self.feedback, self.frozen)
         with self.assertRaisesRegex(ValueError, "bounded DeepSeek Flash"):
-            runner.preflight(self.feedback, self.root / "build/next")
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
 
     def test_cli_preflight_never_opens_key_or_device(self):
         buffer = io.StringIO()
         with (patch.object(sys, "argv", ["runner", "--feedback", str(self.feedback),
                                         "--out", str(self.root / "build/next"), "--preflight",
+                                        "--signing-manifest", str(self.manifest),
                                         "--key-file", str(self.root / "missing-key.txt")]),
               patch.object(runner.subprocess, "run", side_effect=AssertionError("device touched")),
               redirect_stdout(buffer)):
@@ -180,6 +259,18 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
         result = json.loads(buffer.getvalue())
         self.assertFalse(result["model_called"])
         self.assertFalse(result["device_called"])
+        self.assertNotIn(digest(self.signing / "lab.pass"), buffer.getvalue())
+
+    def test_cli_freeze_signing_writes_only_ignored_sidecar(self):
+        target = self.root / "build/second.local.json"
+        buffer = io.StringIO()
+        with (patch.object(sys, "argv", ["runner", "--feedback", str(self.feedback),
+                                        "--signing-manifest", str(target),
+                                        "--freeze-signing"]), redirect_stdout(buffer)):
+            self.assertEqual(runner.main(), 0)
+        self.assertTrue(target.is_file())
+        self.assertNotIn(digest(self.signing / "lab.pass"), buffer.getvalue())
+        self.assertNotIn("private-password-fixture", buffer.getvalue())
 
 
 if __name__ == "__main__":

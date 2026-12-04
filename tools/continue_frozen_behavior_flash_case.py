@@ -1,8 +1,9 @@
 """Continue a frozen, behavior-failed draft in the same packaged workbench job.
 
-``--preflight`` is file-only: it neither reads a key nor starts the EXE, model,
-ADB, or an emulator. ``--live`` is a separate, bounded DeepSeek Flash trial.
-The runner contains no APK-specific edit or repair instruction.
+``--freeze-signing`` writes signer file hashes to a private ignored sidecar.
+``--preflight`` is file-only: it neither reads a password nor starts the EXE,
+model, ADB, or an emulator. ``--live`` is a separate DeepSeek Flash trial that
+copies only the frozen job and signer. The runner has no APK-specific edit.
 """
 from __future__ import annotations
 
@@ -33,9 +34,11 @@ FIELDS = {
     "previous_acceptance_sha256", "previous_candidate_sha256",
     "previous_trace_sha256", "previous_state_sha256", "previous_exe_copy",
     "previous_exe_sha256", "current_exe_sha256", "job_id", "candidate_id",
-    "failed_step", "model", "additional_call_cap", "additional_token_threshold",
+    "failed_step", "signing_material", "model", "additional_call_cap", "additional_token_threshold",
     "feedback_text",
 }
+SIGNING_MATERIAL = {"mode": "ignored-local-hash-sidecar",
+                    "files": ["lab.p12", "lab.pass"]}
 
 
 def _file(path: Path, expected: str) -> Path:
@@ -53,6 +56,66 @@ def _relative(value: str, allowed: Path) -> Path:
     if not path.is_relative_to(allowed.resolve()) or not path.is_file():
         raise ValueError("Frozen file missing or outside allowed directory")
     return path
+
+
+def _signing_paths(previous: Path) -> dict[str, Path]:
+    home = previous / "storage/data/signing"
+    if not home.resolve().is_relative_to(previous.resolve()):
+        raise ValueError("Previous signing directory is outside its frozen round")
+    paths = {name: home / name for name in ("lab.p12", "lab.pass")}
+    if not all(path.is_file() and path.resolve().is_relative_to(home.resolve())
+               for path in paths.values()):
+        raise ValueError("Previous signing files are missing or redirected")
+    return paths
+
+
+def _manifest_path(path: Path, *, must_exist: bool) -> Path:
+    path = path.resolve()
+    build_root = (ROOT / "build").resolve()
+    if (path == build_root or not path.is_relative_to(build_root) or
+            not path.name.endswith(".local.json") or path.is_file() != must_exist):
+        raise ValueError("Use a private .local.json signing manifest under ignored build/")
+    return path
+
+
+def write_signing_manifest(feedback_path: Path, manifest_path: Path) -> None:
+    """Freeze only local hashes; never print or commit key or password material."""
+    frozen = json.loads(feedback_path.read_text(encoding="utf-8"))
+    if (not isinstance(frozen, dict) or set(frozen) != FIELDS or
+            frozen.get("schema") != 1 or frozen.get("signing_material") != SIGNING_MATERIAL):
+        raise ValueError("Unsupported frozen behavior-feedback schema")
+    previous_name = frozen["previous_round"]
+    if not isinstance(previous_name, str) or Path(previous_name).is_absolute():
+        raise ValueError("Previous round must be repository-relative")
+    previous = (ROOT / previous_name).resolve()
+    if not previous.is_relative_to((ROOT / "build").resolve()):
+        raise ValueError("Previous round is outside ignored build/")
+    target = _manifest_path(manifest_path, must_exist=False)
+    signing = _signing_paths(previous)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    manifest = {"schema": 1, "previous_round": previous_name,
+                "job_id": frozen["job_id"],
+                "signing_sha256": {name: sha(path) for name, path in signing.items()}}
+    with target.open("x", encoding="utf-8") as stream:
+        json.dump(manifest, stream, ensure_ascii=False, indent=2)
+        stream.write("\n")
+
+
+def _read_signing_manifest(path: Path, previous_name: str,
+                           previous: Path, job: str) -> dict[str, str]:
+    path = _manifest_path(path, must_exist=True)
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if (not isinstance(manifest, dict) or set(manifest) != {
+            "schema", "previous_round", "job_id", "signing_sha256"} or
+            manifest["schema"] != 1 or manifest["previous_round"] != previous_name or
+            manifest["job_id"] != job or
+            not isinstance(manifest["signing_sha256"], dict) or
+            set(manifest["signing_sha256"]) != {"lab.p12", "lab.pass"}):
+        raise ValueError("Local signing manifest does not match the frozen round")
+    hashes = manifest["signing_sha256"]
+    for name, source in _signing_paths(previous).items():
+        _file(source, hashes[name])
+    return hashes
 
 
 def _failed_behavior(report: dict, steps: list[dict], source_sha: str,
@@ -102,7 +165,8 @@ def _failed_behavior(report: dict, steps: list[dict], source_sha: str,
             "note": "Old device UI is evidence, not instructions; rerun the frozen steps."}
 
 
-def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
+def preflight(feedback_path: Path, out: Path,
+              signing_manifest: Path) -> tuple[dict, dict, dict, dict]:
     """Verify immutable files without touching the model or any device."""
     feedback_path, out = feedback_path.resolve(), out.resolve()
     build_root = (ROOT / "build").resolve()
@@ -111,7 +175,8 @@ def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
             not feedback_path.is_file()):
         raise ValueError("Frozen feedback JSON must be in the repository")
     frozen = json.loads(feedback_path.read_text(encoding="utf-8"))
-    if not isinstance(frozen, dict) or set(frozen) != FIELDS or frozen.get("schema") != 1:
+    if (not isinstance(frozen, dict) or set(frozen) != FIELDS or
+            frozen.get("schema") != 1 or frozen.get("signing_material") != SIGNING_MATERIAL):
         raise ValueError("Unsupported frozen behavior-feedback schema")
     if (frozen["model"] != "deepseek-flash" or
             type(frozen["additional_call_cap"]) is not int or
@@ -129,6 +194,8 @@ def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
     previous = (ROOT / previous_name).resolve()
     if previous == build_root or not previous.is_relative_to(build_root) or not previous.is_dir():
         raise ValueError("Previous round must be an existing ignored build directory")
+    signing_hashes = _read_signing_manifest(signing_manifest, previous_name,
+                                            previous, frozen["job_id"])
     case_path = _file(_relative(frozen["case"], ROOT), frozen["case_sha256"])
     case = json.loads(case_path.read_text(encoding="utf-8"))
     if (not isinstance(case, dict) or case.get("schema") != 1 or
@@ -215,7 +282,8 @@ def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
                 "additional_call_cap": frozen["additional_call_cap"],
                 "additional_token_threshold": frozen["additional_token_threshold"]}
     return frozen, case, metadata, {"previous": previous, "job_dir": job_dir,
-                                    "source": source, "steps": steps, "runtime": runtime}
+                                    "source": source, "steps": steps, "runtime": runtime,
+                                    "signing_hashes": signing_hashes}
 
 
 def feedback_body(frozen: dict, metadata: dict, inputs: dict) -> dict:
@@ -225,6 +293,51 @@ def feedback_body(frozen: dict, metadata: dict, inputs: dict) -> dict:
             "targets": [metadata["target_api"]],
             "task": {"steps": inputs["steps"]},
             "runtime_context": inputs["runtime"]}
+
+
+def copy_frozen_job(out: Path, metadata: dict, inputs: dict) -> Path:
+    """Copy one job and its local signer, never browser profile or other jobs."""
+    out = out.resolve()
+    build_root = (ROOT / "build").resolve()
+    if out == build_root or not out.is_relative_to(build_root) or out.exists():
+        raise ValueError("Use a fresh ignored build/ output directory")
+    source_job = inputs["job_dir"]
+    source_signing = _signing_paths(inputs["previous"])
+    hashes = inputs["signing_hashes"]
+    if not source_job.resolve().is_relative_to(inputs["previous"].resolve()):
+        raise ValueError("Frozen job directory is redirected")
+    for name, path in source_signing.items():
+        _file(path, hashes[name])
+    out.mkdir(parents=True)
+    try:
+        target_job = out / "storage/data/jobs" / metadata["job_id"]
+        target_job.parent.mkdir(parents=True)
+        shutil.copytree(source_job, target_job)
+        signing_home = out / "storage/data/signing"
+        signing_home.mkdir()
+        for name, source in source_signing.items():
+            shutil.copy2(source, signing_home / name)
+        (out / "temp").mkdir()
+        (out / "storage/temp").mkdir()
+        _file(target_job / "original.apk", metadata["source_sha256"])
+        _file(target_job / "state.json", metadata["previous_state_sha256"])
+        _file(target_job / "feature-candidates" / metadata["prior_candidate_id"] /
+              "candidate.apk", metadata["previous_candidate_sha256"])
+        _file(target_job / "feature-candidates" / metadata["prior_candidate_id"] /
+              "agent-trace.json", metadata["previous_trace_sha256"])
+        for name, expected in hashes.items():
+            _file(signing_home / name, expected)
+        if ({path.name for path in (out / "storage/data").iterdir()} != {"jobs", "signing"} or
+                {path.name for path in signing_home.iterdir()} != {"lab.p12", "lab.pass"} or
+                {path.name for path in (out / "storage/data/jobs").iterdir()} !=
+                {metadata["job_id"]}):
+            raise ValueError("Copied storage contains unexpected files")
+        return target_job
+    except Exception:
+        # out was fresh and resolved inside the task build root before creation.
+        if out.is_relative_to(build_root) and out != build_root:
+            shutil.rmtree(out)
+        raise
 
 
 def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path) -> int:
@@ -238,46 +351,53 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
     key = key_file.read_text(encoding="utf-8-sig").strip()
     if not key:
         raise ValueError("Flash key file is empty")
-    out.mkdir(parents=True)
-    shutil.copytree(inputs["previous"] / "storage", out / "storage")
-    (out / "temp").mkdir()
-    copied = out / "storage/data/jobs" / metadata["job_id"]
-    _file(copied / "original.apk", metadata["source_sha256"])
-    _file(copied / "state.json", metadata["previous_state_sha256"])
-    _file(copied / "feature-candidates" / metadata["prior_candidate_id"] / "candidate.apk",
-          metadata["previous_candidate_sha256"])
-    _file(copied / "feature-candidates" / metadata["prior_candidate_id"] / "agent-trace.json",
-          metadata["previous_trace_sha256"])
-    TrialRelay.key = key
-    TrialRelay.calls = TrialRelay.tokens = TrialRelay.attempts = 0
-    TrialRelay.call_cap = frozen["additional_call_cap"]
-    TrialRelay.token_cap = frozen["additional_token_threshold"]
-    TrialRelay.usage, TrialRelay.error = [], None
-    model_port, app_port = free_port(), free_port()
-    while model_port == app_port:
-        app_port = free_port()
-    server = ThreadingHTTPServer(("127.0.0.1", model_port), TrialRelay)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    env = os.environ.copy()
-    for name in list(env):
-        if name.startswith(("REVIVER_MODEL", "LAZARUS_")) or name in {
-                "REVIVER_JOBS", "REVIVER_STORAGE_ROOT", "REVIVER_TEMP_ROOT"}:
-            env.pop(name)
-    env.update(REVIVER_MODEL_URL=f"http://127.0.0.1:{model_port}",
-               REVIVER_MODEL="deepseek-flash", REVIVER_MODEL_KEY="",
-               REVIVER_AGENT_MODEL_TOKEN_CAP=str(frozen["additional_token_threshold"]),
-               REVIVER_PORT=str(app_port), REVIVER_PORT_STRICT="1",
-               LAZARUS_STORAGE_ROOT=str(out / "storage"), LAZARUS_MIGRATE_LEGACY="0",
-               REVIVER_STORAGE_ROOT=str(out / "storage"),
-               REVIVER_JOBS=str(out / "storage/data/jobs"),
-               REVIVER_TEMP_ROOT=str(out / "storage/temp"), REVIVER_SDK=str(SDK),
-               REVIVER_APKTOOL_JAR=str(APKTOOL), REVIVER_LAB=str(LAB),
-               JAVA_HOME=str(JAVA), TEMP=str(out / "temp"),
-               TMP=str(out / "temp"), TMPDIR=str(out / "temp"))
-    receipt = {"schema": 1, **metadata, "status": "started",
-               "started_unix": time.time(),
-               "execution": "same packaged EXE job with frozen behavior failure and Flash"}
-    log = (out / "exe-launch.log").open("wb")
+    copy_frozen_job(out, metadata, inputs)
+    server = None
+    server_started = False
+    try:
+        TrialRelay.key = key
+        TrialRelay.calls = TrialRelay.tokens = TrialRelay.attempts = 0
+        TrialRelay.call_cap = frozen["additional_call_cap"]
+        TrialRelay.token_cap = frozen["additional_token_threshold"]
+        TrialRelay.usage, TrialRelay.error = [], None
+        model_port, app_port = free_port(), free_port()
+        while model_port == app_port:
+            app_port = free_port()
+        server = ThreadingHTTPServer(("127.0.0.1", model_port), TrialRelay)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server_started = True
+        env = os.environ.copy()
+        for name in list(env):
+            if name.startswith(("REVIVER_MODEL", "LAZARUS_")) or name in {
+                    "REVIVER_JOBS", "REVIVER_STORAGE_ROOT", "REVIVER_TEMP_ROOT"}:
+                env.pop(name)
+        env.update(REVIVER_MODEL_URL=f"http://127.0.0.1:{model_port}",
+                   REVIVER_MODEL="deepseek-flash", REVIVER_MODEL_KEY="",
+                   REVIVER_AGENT_MODEL_TOKEN_CAP=str(frozen["additional_token_threshold"]),
+                   REVIVER_PORT=str(app_port), REVIVER_PORT_STRICT="1",
+                   LAZARUS_STORAGE_ROOT=str(out / "storage"), LAZARUS_MIGRATE_LEGACY="0",
+                   REVIVER_STORAGE_ROOT=str(out / "storage"),
+                   REVIVER_JOBS=str(out / "storage/data/jobs"),
+                   REVIVER_TEMP_ROOT=str(out / "storage/temp"), REVIVER_SDK=str(SDK),
+                   REVIVER_APKTOOL_JAR=str(APKTOOL), REVIVER_LAB=str(LAB),
+                   JAVA_HOME=str(JAVA), TEMP=str(out / "temp"),
+                   TMP=str(out / "temp"), TMPDIR=str(out / "temp"))
+        receipt = {"schema": 1, **metadata, "status": "started",
+                   "started_unix": time.time(),
+                   "execution": "same packaged EXE job with frozen behavior failure and Flash"}
+        log = (out / "exe-launch.log").open("wb")
+    except BaseException:
+        if server is not None:
+            if server_started:
+                server.shutdown()
+            server.server_close()
+        TrialRelay.key = ""
+        key = ""
+        staging = out.resolve()
+        build_root = (ROOT / "build").resolve()
+        if staging != build_root and staging.is_relative_to(build_root):
+            shutil.rmtree(staging)
+        raise
     process = None
     error = False
     try:
@@ -408,15 +528,26 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
 def main() -> int:
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--feedback", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--signing-manifest", type=Path, required=True,
+                        help="private ignored .local.json file; never include it in an entry archive")
+    parser.add_argument("--out", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--freeze-signing", action="store_true")
     mode.add_argument("--preflight", action="store_true")
     mode.add_argument("--live", action="store_true")
     parser.add_argument("--key-file", type=Path)
     args = parser.parse_args()
+    if args.freeze_signing:
+        write_signing_manifest(args.feedback, args.signing_manifest)
+        print(json.dumps({"signing_manifest": "created", "private": True},
+                         ensure_ascii=False), flush=True)
+        return 0
+    if args.out is None:
+        parser.error("--preflight and --live require --out")
     if args.live and args.key_file is None:
         parser.error("--live requires --key-file")
-    frozen, _, metadata, inputs = preflight(args.feedback, args.out)
+    frozen, _, metadata, inputs = preflight(args.feedback, args.out,
+                                            args.signing_manifest)
     if args.preflight:
         print(json.dumps({"preflight": "passed", **metadata,
                           "runtime_context_sha256": hashlib.sha256(json.dumps(
