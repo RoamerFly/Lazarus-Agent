@@ -238,6 +238,7 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
                 pass
 
             def shutdown(self):
+                assert runner.TrialRelay.key == ""
                 raise RuntimeError("injected shutdown failure")
 
             def server_close(self):

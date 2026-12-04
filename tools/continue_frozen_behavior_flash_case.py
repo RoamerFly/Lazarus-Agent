@@ -427,6 +427,9 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
                    "execution": "same packaged EXE job with frozen behavior failure and Flash"}
         log = (out / "exe-launch.log").open("wb")
     except BaseException:
+        # A blocking shutdown must not keep the API key in a class variable.
+        TrialRelay.key = ""
+        key = ""
         try:
             if server is not None:
                 try:
@@ -439,8 +442,6 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
                 except BaseException:
                     pass
         finally:
-            TrialRelay.key = ""
-            key = ""
             staging = out.resolve()
             build_root = (ROOT / "build").resolve()
             if staging != build_root and staging.is_relative_to(build_root):
