@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
 import sys
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -131,6 +133,19 @@ class FrozenAnalysisResumeTests(unittest.TestCase):
         self.assertEqual(digest(copied / "feature-candidates" / self.analysis_id /
                                 "agent-trace.json"), digest(self.trace))
         self.assertFalse((self.root / "build/next/storage/data/desktop-webview2").exists())
+
+    def test_cli_preflight_does_not_read_key_or_touch_device(self):
+        argv = ["analysis-runner", "--feedback", str(self.feedback),
+                "--signing-manifest", str(self.base.manifest),
+                "--out", str(self.root / "build/next"), "--preflight"]
+        output = io.StringIO()
+        with (patch.object(sys, "argv", argv), redirect_stdout(output),
+              patch.object(signed.subprocess, "run", side_effect=AssertionError("device touched"))):
+            self.assertEqual(analysis.main(), 0)
+        receipt = json.loads(output.getvalue())
+        self.assertEqual(receipt["preflight"], "passed")
+        self.assertIs(receipt["model_called"], False)
+        self.assertIs(receipt["device_called"], False)
 
     def test_rejects_hidden_old_screenshot_and_unbound_source(self):
         state = json.loads(self.state.read_text(encoding="utf-8"))
