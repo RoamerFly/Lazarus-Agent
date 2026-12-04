@@ -391,6 +391,10 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
     key = key_file.read_text(encoding="utf-8-sig").strip()
     if not key:
         raise ValueError("Flash key file is empty")
+    # The copied job may contain earlier runs besides the named prior candidate.
+    # Freeze every existing run before copying, so receipts only describe this trial.
+    existing_run_ids = {entry.name for entry in
+                        (inputs["job_dir"] / "feature-candidates").iterdir()}
     copy_frozen_job(out, metadata, inputs)
     server = None
     server_started = False
@@ -486,7 +490,7 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         receipt["last_message"] = (state.get("messages") or [{}])[-1].get("text", "")[:1200]
         run_id = state.get("latest_feature_candidate")
         receipt["outcome"] = "no-new-candidate"
-        if isinstance(run_id, str) and ID.fullmatch(run_id) and run_id != previous_id:
+        if isinstance(run_id, str) and ID.fullmatch(run_id) and run_id not in existing_run_ids:
             candidate = (state.get("feature_candidates") or {}).get(run_id)
             if candidate:
                 artifact = out / "candidate.apk"
@@ -508,7 +512,7 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
                     receipt.update(acceptance_sha256=sha(out / "acceptance.json"),
                                    acceptance_status=report.get("status"))
         receipt["traces"] = [row for row in _trace_summaries(out, job)
-                             if row["run_id"] != previous_id]
+                             if row["run_id"] not in existing_run_ids]
     except (Exception, KeyboardInterrupt) as exc:
         error = True
         receipt.update(status="error", error_type=type(exc).__name__,
@@ -519,7 +523,7 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         if "traces" not in receipt:
             try:
                 receipt["traces"] = [row for row in _trace_summaries(out, metadata["job_id"])
-                                     if row["run_id"] != metadata["prior_candidate_id"]]
+                                     if row["run_id"] not in existing_run_ids]
             except (OSError, ValueError) as exc:
                 receipt["trace_read_error"] = type(exc).__name__
         receipt["relay"] = {"attempts": TrialRelay.attempts, "calls": TrialRelay.calls,

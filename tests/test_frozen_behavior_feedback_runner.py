@@ -176,6 +176,80 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
                           (self.root / "build/next/storage/data").iterdir()},
                          {"jobs", "signing"})
 
+    def test_live_receipt_excludes_all_old_runs_even_on_error(self):
+        older_id, new_id = "3" * 32, "4" * 32
+        write(self.job_dir / "feature-candidates" / older_id / "agent-trace.json", {
+            "model_calls": 7, "build_count": 1})
+        self.frozen["previous_job_inventory_sha256"] = runner._inventory_sha256(
+            runner._tree_inventory(self.job_dir))
+        write(self.feedback, self.frozen)
+        key = self.root / "key.txt"
+        key.write_text("fixture-key", encoding="utf-8")
+        old_state = json.loads(self.state.read_text(encoding="utf-8"))
+
+        class StubServer:
+            def serve_forever(self):
+                pass
+
+            def shutdown(self):
+                pass
+
+            def server_close(self):
+                pass
+
+        class StubProcess:
+            pid = 1
+
+            def poll(self):
+                return 0
+
+            def wait(self, timeout=None):
+                return 0
+
+        adb_result = type("Result", (), {"returncode": 0,
+                                          "stdout": b"List of devices attached\n"})()
+        for fail_wait in (False, True):
+            with self.subTest(fail_wait=fail_wait):
+                out = self.root / ("build/error" if fail_wait else "build/success")
+                _, _, metadata, inputs = runner.preflight(
+                    self.feedback, out, self.manifest)
+
+                def fake_request(base, path, *args):
+                    if path == "/api/config":
+                        return json.dumps({"model": "deepseek-flash",
+                                           "targets": {"36": True},
+                                           "token": "fixture-token"}).encode()
+                    if path == f"/api/jobs/{self.job}":
+                        return json.dumps(old_state).encode()
+                    if path == f"/api/jobs/{self.job}/message":
+                        write(out / "storage/data/jobs" / self.job /
+                              "feature-candidates" / new_id / "agent-trace.json", {
+                            "model_calls": 1, "build_count": 0})
+                        return b"{}"
+                    raise AssertionError("Unexpected workbench request: " + path)
+
+                wait_patch = (patch.object(runner, "wait_job",
+                                           side_effect=RuntimeError("injected wait failure"))
+                              if fail_wait else
+                              patch.object(runner, "wait_job", return_value=old_state))
+                with (patch.object(runner.subprocess, "check_output", return_value=b""),
+                      patch.object(runner.subprocess, "run", return_value=adb_result),
+                      patch.object(runner.subprocess, "Popen", return_value=StubProcess()),
+                      patch.object(runner, "ThreadingHTTPServer", return_value=StubServer()),
+                      patch.object(runner.threading, "Thread"),
+                      patch.object(runner, "free_port", side_effect=[12345, 12346]),
+                      patch.object(runner, "request", side_effect=fake_request),
+                      wait_patch,
+                      patch.object(runner, "stop_owned_emulator")):
+                    self.assertEqual(runner._live(self.frozen, metadata, inputs, out, key), 1)
+                receipt = json.loads((out / "receipt.json").read_text(encoding="utf-8"))
+                self.assertEqual([item["run_id"] for item in receipt["traces"]],
+                                 [new_id])
+                self.assertEqual(receipt["traces"][0]["build_count"], 0)
+                self.assertNotIn("candidate_id", receipt)
+                self.assertNotIn("fixture-key", json.dumps(receipt))
+                self.assertEqual(receipt["status"], "error" if fail_wait else "ready")
+
     def test_copy_failure_removes_partial_private_staging(self):
         _, _, metadata, inputs = runner.preflight(
             self.feedback, self.root / "build/next", self.manifest)
