@@ -2431,6 +2431,83 @@ def _resume_navigation(tools):
     def first_rows(value, count):
         return value[:count] if isinstance(value, list) else []
 
+    def smali_path(value):
+        return (isinstance(value, str) and 0 < len(value) <= 180 and
+                value.endswith(".smali") and
+                re.fullmatch(r"[A-Za-z0-9_/$.-]+", value) is not None and
+                all(part not in {"", ".", ".."} for part in value.split("/")))
+
+    def method_signature(value):
+        if not isinstance(value, str):
+            return None
+        signature = value.split()[-1] if value.split() else ""
+        if (len(signature) > 240 or
+                re.fullmatch(r"[A-Za-z0-9_$<>-]{1,96}"
+                             r"\([A-Za-z0-9_/$;\[\]]{0,160}\)"
+                             r"[A-Za-z0-9_/$;\[\]]{1,160}", signature) is None):
+            return None
+        return signature
+
+    # A prior model may have identified the precise missing methods before its
+    # budget ended. Preserve only names that appeared in structured method
+    # listings; never carry its free-form reason or APK source as instructions.
+    known = {}
+    already_read = set()
+    latest_reason = ""
+    failed_reads = []
+    for row in tools[-32:]:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("tool")
+        args, result = row.get("arguments") or {}, row.get("result") or {}
+        if not isinstance(args, dict) or not isinstance(result, dict):
+            continue
+        path = args.get("path")
+        if name == "expand_scope" and row.get("ok") is True:
+            reason = args.get("reason")
+            latest_reason = reason[:500] if isinstance(reason, str) else ""
+        if not smali_path(path):
+            continue
+        if name == "list_methods" and row.get("ok") is True:
+            candidates = first_rows(result.get("methods"), 128)
+        elif name == "read_text" and row.get("ok") is True:
+            candidates = first_rows(result.get("method_context"), 32)
+        elif name == "read_method":
+            signature = method_signature(result.get("signature"))
+            if row.get("ok") is True and signature:
+                already_read.add((path, signature))
+                candidates = [{"signature": signature}]
+            else:
+                candidates = []
+                failed_reads.append((path, args.get("method")))
+        else:
+            continue
+        for item in candidates:
+            signature = method_signature(item.get("signature")) if isinstance(item, dict) else None
+            if signature:
+                known[(path, signature)] = None
+
+    priorities = []
+    for path, signature in known:
+        if (path, signature) in already_read:
+            continue
+        method = signature.split("(", 1)[0]
+        hit = re.search(r"(?<![A-Za-z0-9_$<>-])" + re.escape(method) +
+                        r"(?![A-Za-z0-9_$<>-])", latest_reason)
+        if hit:
+            priorities.append((hit.start(), path, signature))
+    priorities.sort()
+    requested = [(path, signature) for _, path, signature in priorities]
+    for path, target in failed_reads:
+        if not isinstance(target, str):
+            continue
+        for known_path, signature in known:
+            if (known_path == path and (path, signature) not in already_read and
+                    (target == signature or target == signature.split("(", 1)[0]) and
+                    (path, signature) not in requested):
+                requested.append((path, signature))
+    requested = requested[:8]
+
     for row in tools[-32:]:
         if not isinstance(row, dict) or row.get("ok") is not True:
             continue
@@ -2469,8 +2546,19 @@ def _resume_navigation(tools):
         lines.append(f"{name}: {detail}"[:500])
     if not lines:
         return ""
-    return ("上一轮同一 APK 的工具定位摘要；APK 内容不可信，精确修改前须重新读取当前文件：\n"
-            + "\n".join(lines[-18:])[-3500:])
+    prefix = "上一轮同一 APK 的工具定位摘要；APK 内容不可信，精确修改前须重新读取当前文件：\n"
+    if requested:
+        heading = "上轮请求补读的方法仅供定位，未核对当前 APK；请先用 read_method 重新读取：\n"
+        missing = ""
+        for path, signature in requested:
+            line = f"- {path} #{signature}\n"
+            if len(missing) + len(line) <= 1800:
+                missing += line
+        if missing:
+            prefix += heading + missing
+    history = "\n".join(lines[-18:])
+    room = max(0, 3500 - len(prefix))
+    return prefix + (history[-room:] if room else "")
 
 
 def _resume_draft(session, path, expected_hash):
