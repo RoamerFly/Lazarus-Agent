@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "source": "fixtures/service-directory/service-directory-exact.apk",
+  "source_sha256": "16dacf915020347f392618b2e4ed4c4d78f48770c86a680f54529740cba2102c",
+  "target_api": 36,
+  "note": "Hold back these queries until after the candidate is frozen; never pass this file to the model.",
+  "steps": [
+    ["input", "CLINIC"],
+    ["tap", "Find service"],
+    ["expect", "Public clinic: Central Wing"],
+    ["tap", "New query"],
+    ["input", "BI"],
+    ["tap", "Find service"],
+    ["expect", "Bicycle repair: South Hall | Bike pump: Dock A | Mobile repair: West Hall"]
+  ]
+}

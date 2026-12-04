@@ -1,0 +1,6 @@
+Water pump|North Hall
+Bike pump|Dock A
+Mobile repair|West Hall
+Bicycle repair|South Hall
+Public clinic|Central Wing
+Phone recharge|Market Desk

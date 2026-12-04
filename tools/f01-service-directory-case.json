@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "target_api": 36,
+  "source": "fixtures/service-directory/service-directory-exact.apk",
+  "source_sha256": "16dacf915020347f392618b2e4ed4c4d78f48770c86a680f54529740cba2102c",
+  "model": "deepseek-flash",
+  "max_model_calls": 8,
+  "model_token_cap": 50000,
+  "request": "这是一个完全离线的便民服务目录。现在只能输入完整且大小写完全相同的名称查一项。请改成输入名称的一部分就能查找，英文大小写不敏感；有多个匹配项时按服务名称的字母序显示所有名称和原有地点，用 | 分隔。保留原来的目录数据、完整名称查询和冷启动后的离线使用。请自行分析导入的 APK、选择所需工具修改功能，输出 Android 16 可安装的 APK。",
+  "baseline_steps": [
+    ["expect", "Offline service directory"],
+    ["input", "Water pump"],
+    ["tap", "Find service"],
+    ["expect", "Water pump: North Hall"],
+    ["cold_start"],
+    ["input", "pump"],
+    ["tap", "Find service"],
+    ["expect", "No exact match"]
+  ],
+  "steps": [
+    ["expect", "Offline service directory"],
+    ["input", "pump"],
+    ["tap", "Find service"],
+    ["expect", "Bike pump: Dock A | Water pump: North Hall"],
+    ["tap", "New query"],
+    ["input", "REPAIR"],
+    ["tap", "Find service"],
+    ["expect", "Bicycle repair: South Hall | Mobile repair: West Hall"],
+    ["cold_start"],
+    ["input", "MOBILE"],
+    ["tap", "Find service"],
+    ["expect", "Mobile repair: West Hall"],
+    ["tap", "New query"],
+    ["input", "Water pump"],
+    ["tap", "Find service"],
+    ["expect", "Water pump: North Hall"]
+  ]
+}

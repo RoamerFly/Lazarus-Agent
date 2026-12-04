@@ -1,0 +1,3 @@
+fixtures/service-directory/assets/services.txt text eol=lf
+tools/f01-service-directory-case.json text eol=lf
+tools/f01-service-directory-hidden.json text eol=lf

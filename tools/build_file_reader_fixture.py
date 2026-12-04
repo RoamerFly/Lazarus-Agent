@@ -33,6 +33,7 @@ VARIANTS = {
     "field-route-crash": ("field-route-crash", "RouteActivity.java", "field-route-crash.apk"),
     "vault": ("file-reader-variant", "ChoiceVaultActivity.java", "memo-vault-forgets-selection.apk"),
     "umbrella-desk": ("umbrella-desk", "LoanActivity.java", "umbrella-desk-en.apk"),
+    "service-directory": ("service-directory", "DirectoryActivity.java", "service-directory-exact.apk"),
 }
 
 
@@ -46,6 +47,7 @@ def build(variant: str = "reader", output: Path | None = None) -> Path:
     folder, java_source, filename = VARIANTS[variant]
     source = ROOT / "fixtures" / folder
     output = output or source / filename
+    output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         output.unlink()
     environment = java_environment(os.environ.copy())
@@ -88,4 +90,7 @@ def build(variant: str = "reader", output: Path | None = None) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=sorted(VARIANTS), default="reader")
-    print(build(parser.parse_args().variant))
+    parser.add_argument("--output", type=Path,
+                        help="write to an ignored path so the frozen checked-in APK stays intact")
+    args = parser.parse_args()
+    print(build(args.variant, args.output))
