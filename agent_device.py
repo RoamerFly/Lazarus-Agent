@@ -1,5 +1,6 @@
 """Model-visible operations on the workbench's existing disposable device."""
 import re
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 
@@ -18,9 +19,12 @@ class AgentDevice:
         self._crash_baseline = None
 
     def _crash_buffer(self):
-        result = bench_device.invoke([bench_device.ADB, "-s", self.serial,
-                                      "logcat", "-b", "crash", "-d", "-v",
-                                      "threadtime", "-t", "1200"], 10)
+        try:
+            result = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                          "logcat", "-b", "crash", "-d", "-v",
+                                          "threadtime", "-t", "1200"], 10)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            return None
         data = result.stdout
         return data if result.returncode == 0 and isinstance(data, bytes) and len(data) <= 1_000_000 else None
 
@@ -39,8 +43,11 @@ class AgentDevice:
             lines = bench_device.shell(self.serial, "pm", "path", self.facts["package"]).splitlines()
             if len(lines) != 1 or not re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", lines[0]):
                 raise ValueError("无法回读测试设备安装包")
-            return bench_device.shell(self.serial, "sha256sum", "'" + lines[0][8:] +
-                                      "'", timeout=120).split()[0]
+            parts = bench_device.shell(self.serial, "sha256sum", "'" + lines[0][8:] +
+                                       "'", timeout=120).split()
+            if not parts or not re.fullmatch(r"[a-f0-9]{64}", parts[0]):
+                raise ValueError("测试设备安装包哈希无效")
+            return parts[0]
 
         def before_launch():
             self.device.check(self.owner)
@@ -84,11 +91,16 @@ class AgentDevice:
         package = self.facts["package"]
         installed = None
         if self._runtime_candidate:
-            lines = bench_device.shell(self.serial, "pm", "path", package).splitlines()
-            if (len(lines) == 1 and
-                    re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", lines[0])):
-                installed = bench_device.shell(self.serial, "sha256sum",
-                                               "'" + lines[0][8:] + "'", timeout=120).split()[0]
+            try:
+                lines = bench_device.shell(self.serial, "pm", "path", package).splitlines()
+                if (len(lines) == 1 and
+                        re.fullmatch(r"package:/data/app/[\w./=+~-]+/base\.apk", lines[0])):
+                    parts = bench_device.shell(self.serial, "sha256sum",
+                                               "'" + lines[0][8:] + "'", timeout=120).split()
+                    if parts and re.fullmatch(r"[a-f0-9]{64}", parts[0]):
+                        installed = parts[0]
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                pass
         current = self._crash_buffer()
         delta = (current[len(self._crash_baseline):]
                  if current is not None and self._crash_baseline is not None and
@@ -107,15 +119,22 @@ class AgentDevice:
                 crashes.append(excerpt)
         # The running process may have useful non-crash errors. Only read its
         # currently live PID; historical crash PIDs never enter this fallback.
-        live = bench_device.invoke([bench_device.ADB, "-s", self.serial,
-                                    "shell", "pidof", package], 5)
-        pids = live.stdout.decode("ascii", "ignore").split() if live.returncode == 0 else []
+        try:
+            live = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                        "shell", "pidof", package], 5)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            live = None
+        pids = (live.stdout.decode("ascii", "ignore").split()
+                if live is not None and live.returncode == 0 else [])
         logs = []
         if not crashes:
             for pid in [pid for pid in pids if pid.isdigit()][-2:]:
-                part = bench_device.invoke([bench_device.ADB, "-s", self.serial,
-                                            "logcat", "-d", "-v", "brief", "--pid",
-                                            pid, "-t", "160"], 8)
+                try:
+                    part = bench_device.invoke([bench_device.ADB, "-s", self.serial,
+                                                "logcat", "-d", "-v", "brief", "--pid",
+                                                pid, "-t", "160"], 8)
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    continue
                 if part.returncode == 0:
                     logs.append(part.stdout.decode("utf-8", "replace")[-6000:])
         return {"package": package, "scope": "package-pids-only",

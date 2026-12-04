@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
@@ -475,7 +476,7 @@ class Session:
         if existing is None:
             try:
                 runtime = self.tester.runtime_evidence()
-            except (ValueError, TypeError, OSError, RuntimeError):
+            except (ValueError, TypeError, OSError, RuntimeError, subprocess.SubprocessError):
                 return None
         else:
             runtime = existing

@@ -1,5 +1,6 @@
 """Crash evidence stays scoped to a current signed candidate without clearing logs."""
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -60,7 +61,10 @@ class RuntimeEvidenceTests(unittest.TestCase):
             commands.append(args)
             if "logcat" in args and "-b" in args:
                 device.events.append("crash_snapshot")
-                return SimpleNamespace(returncode=0, stdout=next(buffers))
+                snapshot = next(buffers)
+                if snapshot is None:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                return SimpleNamespace(returncode=0, stdout=snapshot)
             if "pidof" in args:
                 return SimpleNamespace(returncode=1, stdout=b"")
             raise AssertionError(args)
@@ -126,6 +130,13 @@ class RuntimeEvidenceTests(unittest.TestCase):
         evidence, _, _ = self.run_candidate(after=OLD + CURRENT + b"x" * 1_000_000)
         self.assertFalse(evidence["fresh_crash_after_launch"])
         self.assertEqual(evidence["log"], "")
+
+    def test_logcat_timeout_does_not_stop_install_or_claim_fresh_crash(self):
+        for before, after in ((None, OLD + CURRENT), (OLD, None)):
+            with self.subTest(before=before is None):
+                evidence, _, device = self.run_candidate(before=before, after=after)
+                self.assertIn("launch", device.events)
+                self.assertFalse(evidence["fresh_crash_after_launch"])
 
     def test_current_device_package_hash_must_match_candidate(self):
         evidence, _, _ = self.run_candidate(installed=OTHER_SHA)
