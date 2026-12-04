@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from agent_acceptance import parse_steps
+from tools.verify_behavior_precheck import failure_step
 from tools.verify_exe_agent_stub import ADB, EXE, free_port, request, sha, stop_owned_emulator
 from tools.verify_exe_sensor_persistence_flash import FlashRelay
 
@@ -31,6 +32,8 @@ SDK = ROOT / "dist/env/android-sdk"
 JAVA = ROOT / "dist/env/jre"
 APKTOOL = ROOT / "dist/env/apktool/apktool_2.12.1.jar"
 SHA256 = re.compile(r"[0-9a-f]{64}")
+FROZEN_CASE_FIELDS = {"schema", "target_api", "source", "source_sha256", "model",
+                      "max_model_calls", "model_token_cap", "request", "baseline_steps", "steps"}
 
 
 class TrialRelay(FlashRelay):
@@ -59,6 +62,12 @@ def _steps(rows: object) -> list[dict]:
             raise ValueError("Case steps must be [action] or [action, value]")
         normalized.append({"action": row[0], **({"value": row[1]} if len(row) == 2 else {})})
     return parse_steps({"steps": normalized})
+
+
+def supported_case_schema(case: object) -> bool:
+    return (isinstance(case, dict) and case.get("schema") == 1 and
+            set(case) in (FROZEN_CASE_FIELDS,
+                          FROZEN_CASE_FIELDS | {"expected_failure_step"}))
 
 
 def git_provenance(repository: Path, allow_unpushed: bool = False) -> dict:
@@ -102,9 +111,7 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
     if not out.is_relative_to(build_root) or out == build_root or out.exists():
         raise ValueError("Use a fresh ignored build/ output directory")
     case = json.loads(case_path.read_text(encoding="utf-8"))
-    required = {"schema", "target_api", "source", "source_sha256", "model",
-                "max_model_calls", "model_token_cap", "request", "baseline_steps", "steps"}
-    if not isinstance(case, dict) or set(case) != required or case["schema"] != 1:
+    if not supported_case_schema(case):
         raise ValueError("Unsupported frozen case schema")
     if case["model"] != "deepseek-flash":
         raise ValueError("Only deepseek-flash is allowed in this trial")
@@ -133,6 +140,7 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
         if not SHA256.fullmatch(expected_exe) or exe_digest != expected_exe:
             raise ValueError("Packaged EXE differs from the frozen digest")
     candidate_steps = _steps(case["steps"])
+    expected_failure = failure_step(case, candidate_steps)
     baseline_steps = _steps(case["baseline_steps"])
     baseline_path = baseline_path.resolve()
     if not baseline_path.is_relative_to(build_root) or not baseline_path.is_file():
@@ -151,6 +159,10 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
             any(row.get("status") != "passed" for row in observation["steps"]) or
             not shot.is_file() or baseline.get("screenshot_sha256") != sha(shot)):
         raise ValueError("Frozen original-APK baseline is missing or incomplete")
+    if "expected_failure_step" in case and (
+            baseline.get("case_sha256") != sha(case_path) or
+            baseline.get("expected_failure_step") != expected_failure):
+        raise ValueError("Frozen baseline does not bind the case and expected failure step")
     devices = subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15)
     if devices.returncode or devices.stdout.strip() != b"List of devices attached":
         raise RuntimeError("Start with no ADB devices; this trial must own its emulator")
@@ -163,6 +175,7 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
                 "request": case["request"],
                 "model_call_cap": case["max_model_calls"],
                 "model_token_cap": case["model_token_cap"],
+                "expected_failure_step": expected_failure,
                 "baseline_steps": baseline_steps, "steps": candidate_steps}
     return case, source, metadata
 

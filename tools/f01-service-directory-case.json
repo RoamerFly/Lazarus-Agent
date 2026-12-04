@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "target_api": 36,
+  "expected_failure_step": 4,
   "source": "fixtures/service-directory/service-directory-exact.apk",
   "source_sha256": "16dacf915020347f392618b2e4ed4c4d78f48770c86a680f54529740cba2102c",
   "model": "deepseek-flash",
