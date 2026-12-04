@@ -312,6 +312,290 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["build_count"], 0)
         self.assertEqual(sum(row["tool"] == "read_method" for row in result["tool_trace"]), 2)
 
+    def _bad_invoke_draft(self, *, long_method=False):
+        name = "smali/example/Screen.smali"
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        before = (".class public Lexample/Screen;\n"
+                  ".method public run()V\n    .locals 2\n" +
+                  ("    nop\n" * 600 if long_method else "") +
+                  "    invoke-virtual {p0, v0, v1}, Lexample/Screen;->open(Ljava/lang/String;I)V\n"
+                  "    return-void\n.end method\n")
+        after = before.replace("invoke-virtual {p0, v0, v1}",
+                               "invoke-virtual {p0, v0}")
+        path.write_bytes(before.encode())
+        draft = self.root / "bad-invoke-draft.json"
+        draft.write_text(json.dumps({"source_sha256": "source", "tools": [{
+            "tool": "replace_text", "ok": True, "arguments": {
+                "path": name, "sha256": digest(before.encode()),
+                "old": "invoke-virtual {p0, v0, v1}",
+                "new": "invoke-virtual {p0, v0}"}}],
+            "changes": [{"path": name, "before_sha256": digest(before.encode()),
+                         "after_sha256": digest(after.encode())}]}), encoding="utf-8")
+        return name, draft, digest(after.encode())
+
+    def test_resumed_bad_invoke_first_request_is_scoped_and_can_expand(self):
+        name, draft, current_sha = self._bad_invoke_draft()
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2,
+                 "target_sdk": 24}
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            if len(seen) == 1:
+                self.assertEqual(names, {"replace_text", "replace_lines", "build_apk",
+                                         "finish", "expand_scope"})
+                evidence = payload["messages"][-1]["content"]
+                self.assertIn("预期 3 个，实际 2 个", evidence)
+                self.assertIn(current_sha, evidence)
+                self.assertIn(".method public run()V", evidence)
+                return {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "expand", "function": {"name": "expand_scope", "arguments": json.dumps({
+                        "reason": "当前调用虽有参数数量错误，实际修复还需要核对跨类调用签名"})}}]}
+            self.assertIn("search_text", names)
+            self.assertIn("read_text", names)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "需要进一步核对跨类证据"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model),
+              patch("feature_agent._checkpoint_build", side_effect=AssertionError(
+                  "bad invoke must be shown before building"))):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "修复启动错误并继续功能需求",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=draft)
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(result["build_count"], 0)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(result["tool_trace"][0], {"tool": "expand_scope", "ok": True})
+
+    def test_resumed_bad_invoke_without_complete_method_allows_reading(self):
+        _, draft, current_sha = self._bad_invoke_draft(long_method=True)
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2,
+                 "target_sdk": 24}
+
+        def model(_url, payload, _key, **_kwargs):
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            self.assertIn("read_text", names)
+            self.assertIn("read_method", names)
+            self.assertIn(current_sha, payload["messages"][-1]["content"])
+            self.assertIn("预期 3 个，实际 2 个", payload["messages"][-1]["content"])
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "方法过长，需更多上下文"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model),
+              patch("feature_agent._checkpoint_build", side_effect=AssertionError(
+                  "bad invoke must be shown before building"))):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "修复启动错误并继续功能需求",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=draft)
+        self.assertEqual(result["outcome"], "analysis")
+
+    def test_resumed_bad_invoke_first_edit_gets_automatic_build_check(self):
+        name, draft, current_sha = self._bad_invoke_draft()
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2,
+                 "target_sdk": 24}
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            if len(seen) == 1:
+                self.assertNotIn("read_text", names)
+                return {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "correct", "function": {"name": "replace_text", "arguments": json.dumps({
+                        "path": name, "sha256": current_sha,
+                        "old": "invoke-virtual {p0, v0}",
+                        "new": "invoke-virtual {p0, v0, v1}\n    nop"})}}]}
+            self.assertIn("恢复草稿定点编辑后的自动构建检查",
+                          payload["messages"][-1]["content"])
+            self.assertIn("read_text", names)
+            self.assertIn("search_text", names)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "已修正调用并完成自动构建检查"})}}]}
+
+        def build(session):
+            self.assertFalse(session.changed_invoke_issues())
+            session.build_count += 1
+            artifact = session.output.parent / "built.apk"
+            artifact.write_bytes(b"signed")
+            session.artifact = artifact
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": digest(b"signed")}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent.Session.build", new=build),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "修复启动错误并继续功能需求",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=draft)
+        self.assertEqual(result["build_count"], 1)
+        self.assertEqual(result["tool_trace"][1], {"tool": "build_apk", "ok": True})
+        self.assertEqual(len(seen), 2)
+
+    def test_resumed_bad_invoke_stays_scoped_after_another_invalid_edit(self):
+        name, draft, current_sha = self._bad_invoke_draft()
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2,
+                 "target_sdk": 24}
+        seen = []
+
+        def model(_url, payload, _key, **_kwargs):
+            seen.append(payload)
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            self.assertNotIn("read_text", names)
+            if len(seen) == 1:
+                return {"role": "assistant", "content": "", "tool_calls": [{
+                    "id": "invalid-edit", "function": {"name": "replace_text",
+                    "arguments": json.dumps({"path": name, "sha256": current_sha,
+                                             "old": "invoke-virtual {p0, v0}",
+                                             "new": "invoke-virtual {p0}"})}}]}
+            self.assertIn("预期 3 个，实际 1 个", payload["messages"][-1]["content"])
+            self.assertIn(digest((self.root / name).read_bytes()),
+                          payload["messages"][-1]["content"])
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "当前调用仍需修正"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._request", side_effect=model),
+              patch("feature_agent._checkpoint_build", side_effect=AssertionError(
+                  "invalid edit must be rechecked before building"))):
+            result = run(Path("input.apk"), self.root / "out/candidate.apk", Path("tools"),
+                         36, "source", "修复启动错误并继续功能需求",
+                         {"url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=draft)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(result["build_count"], 0)
+
+    def _bad_invoke_session(self):
+        name, _, _ = self._bad_invoke_draft()
+        session = Session(self.root, Path("source.apk"), self.root / "out/candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        current = session.workspace.read_text(name)
+        session.workspace.replace_text(name, current["sha256"],
+                                       "invoke-virtual {p0, v0, v1}",
+                                       "invoke-virtual {p0, v0}")
+        session.request = "修复启动错误并继续用户的功能需求"
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": session.request}]
+        feature_agent._resumed_invoke_precheck(session, messages)
+        self.assertIsNotNone(session.resumed_invoke_gate)
+        return session, name, messages
+
+    def test_resumed_invoke_budget_rescue_keeps_one_edit_and_build_opportunity(self):
+        session, name, messages = self._bad_invoke_session()
+        session.model_usage["total_tokens"] = 43_925
+        session.last_agent_prompt_tokens = 10_219
+        session.last_agent_request_chars = 18_000
+        messages.append({"role": "assistant", "content": "old exploration " * 1600})
+        current_sha = session.changes()[0]["after_sha256"]
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            self.assertEqual(len(payload["messages"]), 2)
+            self.assertIn(session.request, payload["messages"][1]["content"])
+            self.assertIn(current_sha, payload["messages"][1]["content"])
+            self.assertEqual({row["function"]["name"] for row in payload["tools"]},
+                             {"replace_text", "replace_lines", "build_apk", "finish",
+                              "expand_scope"})
+            self.assertLessEqual(payload["max_tokens"], 1536)
+            kwargs["observe_usage"]({"prompt_tokens": 1800, "completion_tokens": 210,
+                                      "total_tokens": 2010}, "stub", None)
+            actions = [("replace_text", {"path": name, "sha256": current_sha,
+                                         "old": "invoke-virtual {p0, v0}",
+                                         "new": "invoke-virtual {p0, v0, v1}\n    nop"}),
+                       ("build_apk", {}),
+                       ("finish", {"outcome": "needs_input",
+                                   "summary": "已构建草稿，仍需功能复测"})]
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(index), "function": {"name": tool,
+                                              "arguments": json.dumps(args)}}
+                for index, (tool, args) in enumerate(actions)]}
+
+        def build():
+            self.assertFalse(session.changed_invoke_issues())
+            session.build_count += 1
+            session.artifact = self.root / "signed.apk"
+            session.artifact.write_bytes(b"signed")
+            session.build_report = {"sha256": digest(b"signed")}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": digest(b"signed")}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"}),
+              patch.object(session, "build", side_effect=build)):
+            _loop(session, messages, tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(session.model_request_metrics[0]["compaction"], "resumed-invoke")
+        self.assertEqual(sum(bool(row.get("resumed_invoke_budget_rescue"))
+                             for row in session.trace), 1)
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertEqual(session.build_count, 1)
+
+    def test_resumed_invoke_budget_too_small_preserves_unsigned_draft(self):
+        session, _, messages = self._bad_invoke_session()
+        session.model_usage["total_tokens"] = 49_000
+        session.last_agent_prompt_tokens = 8_000
+        session.last_agent_request_chars = 12_000
+        messages.append({"role": "assistant", "content": "old exploration " * 1600})
+        with (patch("feature_agent._request", side_effect=AssertionError(
+                  "No unsafe model request")),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "50000"})):
+            with self.assertRaisesRegex(ModelToolError, "已保存工具记录"):
+                _loop(session, messages, tool_definitions(False),
+                      {"url": "http://local", "model": "stub", "key": ""},
+                      lambda _: None)
+        self.assertEqual(session.build_count, 0)
+        self.assertTrue(session.changes())
+        self.assertIsNone(session.artifact)
+        self.assertFalse(any(row.get("resumed_invoke_budget_rescue")
+                             for row in session.trace))
+
+    def test_resumed_invoke_rescue_also_uses_default_focused_cap(self):
+        session, _, messages = self._bad_invoke_session()
+        session.focused_stack = True
+        session.focus_start_changes = session.change_identity(session.changes())
+        session.model_usage["total_tokens"] = 54_000
+        session.last_agent_prompt_tokens = 8_000
+        session.last_agent_request_chars = 24_000
+        messages.append({"role": "assistant", "content": "old exploration " * 1600})
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            self.assertEqual(len(payload["messages"]), 2)
+            self.assertIn(session.request, payload["messages"][1]["content"])
+            kwargs["observe_usage"]({"prompt_tokens": 1600, "completion_tokens": 80,
+                                      "total_tokens": 1680}, "stub", None)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "预算救援已给出当前方法证据"})}}]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, messages, tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(session.model_request_metrics[0]["compaction"], "resumed-invoke")
+        self.assertEqual(sum(bool(row.get("resumed_invoke_budget_rescue"))
+                             for row in session.trace), 1)
+
     def test_resumed_stack_feedback_starts_with_focused_evidence(self):
         self.ws.create_text_file("smali/example/Screen.smali", ".method public onTick()V\n"
                                  "    .line 23\n    return-void\n.end method\n")
@@ -434,6 +718,9 @@ class WorkspaceTests(unittest.TestCase):
 
         def model(url, payload, key, **kwargs):
             self.assertIn("恢复草稿后的自动构建检查", payload["messages"][-1]["content"])
+            names = {tool["function"]["name"] for tool in payload["tools"]}
+            self.assertIn("read_text", names)
+            self.assertIn("search_text", names)
             return {"role": "assistant", "content": "", "tool_calls": [{
                 "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
                     "outcome": "candidate", "summary": "恢复草稿已构建"})}}]}
