@@ -1,8 +1,8 @@
 """Continue a frozen, behavior-failed draft in the same packaged workbench job.
 
 ``--freeze-signing`` writes signer file hashes to a private ignored sidecar.
-``--preflight`` is file-only: it neither reads a password nor starts the EXE,
-model, ADB, or an emulator. ``--live`` is a separate DeepSeek Flash trial that
+``--preflight`` hashes the local signer but does not read a model API key or
+start the EXE, model, ADB, or an emulator. ``--live`` is a Flash trial that
 copies only the frozen job and signer. The runner has no APK-specific edit.
 """
 from __future__ import annotations
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -34,7 +35,8 @@ FIELDS = {
     "previous_acceptance_sha256", "previous_candidate_sha256",
     "previous_trace_sha256", "previous_state_sha256", "previous_exe_copy",
     "previous_exe_sha256", "current_exe_sha256", "job_id", "candidate_id",
-    "failed_step", "signing_material", "model", "additional_call_cap", "additional_token_threshold",
+    "failed_step", "previous_job_inventory_sha256", "signing_material", "model",
+    "additional_call_cap", "additional_token_threshold",
     "feedback_text",
 }
 SIGNING_MATERIAL = {"mode": "ignored-local-hash-sidecar",
@@ -67,6 +69,36 @@ def _signing_paths(previous: Path) -> dict[str, Path]:
                for path in paths.values()):
         raise ValueError("Previous signing files are missing or redirected")
     return paths
+
+
+def _tree_inventory(root: Path) -> dict:
+    """Hash every regular file and reject links, junctions and special nodes."""
+    files, directories = [], []
+    stack = [(root, "")]
+    while stack:
+        path, relative = stack.pop()
+        info = path.lstat()
+        if path.is_symlink() or (getattr(info, "st_file_attributes", 0) & 0x400):
+            raise ValueError("Frozen job contains a link or junction")
+        if stat.S_ISDIR(info.st_mode):
+            if relative:
+                directories.append(relative)
+            for child in path.iterdir():
+                name = child.name if not relative else relative + "/" + child.name
+                stack.append((child, name))
+        elif stat.S_ISREG(info.st_mode):
+            files.append({"path": relative, "size": info.st_size,
+                          "sha256": sha(path)})
+        else:
+            raise ValueError("Frozen job contains a special filesystem entry")
+    return {"files": sorted(files, key=lambda item: item["path"]),
+            "directories": sorted(directories)}
+
+
+def _inventory_sha256(inventory: dict) -> str:
+    canonical = json.dumps(inventory, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _manifest_path(path: Path, *, must_exist: bool) -> Path:
@@ -236,6 +268,9 @@ def preflight(feedback_path: Path, out: Path,
     if not ADB.is_file() or not APKTOOL.is_file() or not JAVA.is_dir() or not LAB.is_dir():
         raise ValueError("Packaged tools or private Android lab are missing")
     job_dir = previous / "storage/data/jobs" / job
+    job_inventory = _tree_inventory(job_dir)
+    if _inventory_sha256(job_inventory) != frozen["previous_job_inventory_sha256"]:
+        raise ValueError("Frozen job inventory changed")
     _file(job_dir / "original.apk", case["source_sha256"])
     _file(previous / "candidate.apk", frozen["previous_candidate_sha256"])
     _file(job_dir / "feature-candidates" / candidate_id / "candidate.apk",
@@ -283,7 +318,8 @@ def preflight(feedback_path: Path, out: Path,
                 "additional_token_threshold": frozen["additional_token_threshold"]}
     return frozen, case, metadata, {"previous": previous, "job_dir": job_dir,
                                     "source": source, "steps": steps, "runtime": runtime,
-                                    "signing_hashes": signing_hashes}
+                                    "signing_hashes": signing_hashes,
+                                    "job_inventory": job_inventory}
 
 
 def feedback_body(frozen: dict, metadata: dict, inputs: dict) -> dict:
@@ -306,6 +342,8 @@ def copy_frozen_job(out: Path, metadata: dict, inputs: dict) -> Path:
     hashes = inputs["signing_hashes"]
     if not source_job.resolve().is_relative_to(inputs["previous"].resolve()):
         raise ValueError("Frozen job directory is redirected")
+    if _tree_inventory(source_job) != inputs["job_inventory"]:
+        raise ValueError("Frozen job changed after preflight")
     for name, path in source_signing.items():
         _file(path, hashes[name])
     out.mkdir(parents=True)
@@ -313,6 +351,8 @@ def copy_frozen_job(out: Path, metadata: dict, inputs: dict) -> Path:
         target_job = out / "storage/data/jobs" / metadata["job_id"]
         target_job.parent.mkdir(parents=True)
         shutil.copytree(source_job, target_job)
+        if _tree_inventory(target_job) != inputs["job_inventory"]:
+            raise ValueError("Copied job inventory differs from frozen source")
         signing_home = out / "storage/data/signing"
         signing_home.mkdir()
         for name, source in source_signing.items():
@@ -387,16 +427,24 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
                    "execution": "same packaged EXE job with frozen behavior failure and Flash"}
         log = (out / "exe-launch.log").open("wb")
     except BaseException:
-        if server is not None:
-            if server_started:
-                server.shutdown()
-            server.server_close()
-        TrialRelay.key = ""
-        key = ""
-        staging = out.resolve()
-        build_root = (ROOT / "build").resolve()
-        if staging != build_root and staging.is_relative_to(build_root):
-            shutil.rmtree(staging)
+        try:
+            if server is not None:
+                try:
+                    if server_started:
+                        server.shutdown()
+                except BaseException:
+                    pass
+                try:
+                    server.server_close()
+                except BaseException:
+                    pass
+        finally:
+            TrialRelay.key = ""
+            key = ""
+            staging = out.resolve()
+            build_root = (ROOT / "build").resolve()
+            if staging != build_root and staging.is_relative_to(build_root):
+                shutil.rmtree(staging)
         raise
     process = None
     error = False
@@ -465,6 +513,8 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         receipt.update(status="error", error_type=type(exc).__name__,
                        error=str(exc).replace(key, "<redacted>")[:500])
     finally:
+        # Drop the process-wide API secret before any fallible cleanup step.
+        TrialRelay.key = ""
         if "traces" not in receipt:
             try:
                 receipt["traces"] = [row for row in _trace_summaries(out, metadata["job_id"])
@@ -478,9 +528,12 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         cleanup = {}
         try:
             server.shutdown()
+        except Exception as exc:
+            cleanup["relay_error"] = type(exc).__name__
+        try:
             server.server_close()
-            cleanup["relay_closed"] = True
-        except (OSError, RuntimeError) as exc:
+            cleanup["relay_closed"] = "relay_error" not in cleanup
+        except Exception as exc:
             cleanup["relay_error"] = type(exc).__name__
         if process is not None:
             try:
@@ -518,7 +571,6 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path)
         if TrialRelay.attempts > 5 or TrialRelay.tokens > 30_000:
             receipt["budget_exceeded"] = True
             error = True
-        TrialRelay.key = ""
         key = ""
         (out / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                            encoding="utf-8")

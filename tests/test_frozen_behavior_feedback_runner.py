@@ -119,6 +119,8 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
                        "previous_candidate_sha256": digest(self.candidate),
                        "previous_trace_sha256": digest(self.trace),
                        "previous_state_sha256": digest(self.state),
+                       "previous_job_inventory_sha256": runner._inventory_sha256(
+                           runner._tree_inventory(self.job_dir)),
                        "previous_exe_copy": "build/previous-portable/Lazarus-Agent.exe",
                        "previous_exe_sha256": digest(self.old_exe),
                        "current_exe_sha256": digest(self.exe),
@@ -222,9 +224,65 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
         self.assertFalse((self.root / "build/next").exists())
         self.assertEqual(runner.TrialRelay.key, "")
 
+    def test_started_relay_shutdown_error_still_clears_key_and_staging(self):
+        _, _, metadata, inputs = runner.preflight(
+            self.feedback, self.root / "build/next", self.manifest)
+        key = self.root / "key.txt"
+        key.write_text("fixture-key", encoding="utf-8")
+        fake_adb = type("Result", (), {"returncode": 0,
+                                       "stdout": b"List of devices attached\n"})()
+        class BrokenServer:
+            closed = False
+
+            def serve_forever(self):
+                pass
+
+            def shutdown(self):
+                raise RuntimeError("injected shutdown failure")
+
+            def server_close(self):
+                self.closed = True
+
+        server = BrokenServer()
+        original_open = Path.open
+
+        def fail_log_open(path, *args, **kwargs):
+            if path.name == "exe-launch.log":
+                raise OSError("injected log failure")
+            return original_open(path, *args, **kwargs)
+
+        with (patch.object(runner.subprocess, "check_output", return_value=b""),
+              patch.object(runner.subprocess, "run", return_value=fake_adb),
+              patch.object(runner, "ThreadingHTTPServer", return_value=server),
+              patch.object(runner.threading, "Thread") as thread,
+              patch.object(runner, "free_port", side_effect=[12345, 12346]),
+              patch.object(Path, "open", autospec=True, side_effect=fail_log_open)):
+            with self.assertRaisesRegex(OSError, "injected log failure"):
+                runner._live(self.frozen, metadata, inputs,
+                             self.root / "build/next", key)
+        thread.return_value.start.assert_called_once()
+        self.assertTrue(server.closed)
+        self.assertFalse((self.root / "build/next").exists())
+        self.assertEqual(runner.TrialRelay.key, "")
+
+    def test_inventory_rejects_link_or_reparse_path(self):
+        original = Path.is_symlink
+
+        def fake_link(path):
+            return path.name == "state.json" or original(path)
+
+        with patch.object(Path, "is_symlink", autospec=True, side_effect=fake_link):
+            with self.assertRaisesRegex(ValueError, "link or junction"):
+                runner._tree_inventory(self.job_dir)
+
+    def test_preflight_rejects_extra_unfrozen_regular_file(self):
+        (self.job_dir / "unfrozen.txt").write_text("extra", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "inventory changed"):
+            runner.preflight(self.feedback, self.root / "build/next", self.manifest)
+
     def test_preflight_rejects_changed_state_and_exe(self):
         self.state.write_text(self.state.read_text(encoding="utf-8") + " ", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "state.json"):
+        with self.assertRaisesRegex(ValueError, "inventory changed"):
             runner.preflight(self.feedback, self.root / "build/next", self.manifest)
         self.state.write_text(self.state.read_text(encoding="utf-8").rstrip(), encoding="utf-8")
         self.exe.write_bytes(b"another exe")

@@ -10,6 +10,7 @@
   "previous_candidate_sha256": "0edc7a72ec1e8e6f14c14547b16ba10b53397cf545c754536e1e928b628b284b",
   "previous_trace_sha256": "7e9f05b35f8e26fc2cb1507d2057e448b7595494fbdf2d1e2a060f13267b5fbf",
   "previous_state_sha256": "777d62bbd1ad9b5e898319045ae675724570e59bb61eea341b155c50826c6db5",
+  "previous_job_inventory_sha256": "e7aef11322032bf2e44491ea820b4197a697b85105bf1c22528875da30622de8",
   "previous_exe_copy": "build/f01-v0661-clean-portable/Lazarus-Agent.exe",
   "previous_exe_sha256": "6bc8e6d2349ff1c51f0716466971539977800a37f22281bcec3d011d09c0adbc",
   "current_exe_sha256": "6bc8e6d2349ff1c51f0716466971539977800a37f22281bcec3d011d09c0adbc",
