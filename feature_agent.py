@@ -668,6 +668,141 @@ def _text_reference_evidence(session):
     return None
 
 
+def _smali_method_map(raw):
+    """Compare executable method bodies independently of fields and resources."""
+    if raw is None:
+        return {}
+    text = raw.decode("utf-8")
+    lines = text.splitlines()
+    return {row["signature"]: {
+        "start_line": row["start_line"], "end_line": row["end_line"],
+        "body": "\n".join(lines[row["start_line"] - 1:row["end_line"]])}
+        for row in Workspace._smali_methods(text)}
+
+
+def _behavior_failure_evidence(session, precheck):
+    """Give a failed behavior step bounded, current static code evidence.
+
+    A preceding tap and same-class callbacks are navigation hints only. This
+    helper deliberately does not call read_method/read_text: the model must
+    still read the current file before an edit can pass Workspace's SHA gate.
+    """
+    if not isinstance(precheck, dict) or precheck.get("status") != "failed":
+        return None
+    failed = precheck.get("first_failed_step")
+    steps = session.acceptance_steps
+    workspace = session._workspace
+    index = failed.get("index") if isinstance(failed, dict) else None
+    if (workspace is None or type(index) is not int or
+            not 1 <= index <= len(steps)):
+        return None
+
+    tap = None
+    tap_query = None
+    if steps[index - 1].get("action") in {"expect", "absent"}:
+        for position in range(index - 2, -1, -1):
+            step = steps[position]
+            if step.get("action") in {"cold_start", "back"}:
+                break
+            if step.get("action") == "tap":
+                tap_query = str(step.get("value", ""))
+                tap = {"index": position + 1, "text": tap_query[:120]}
+                break
+
+    changed_methods = []
+    changed_method_count = 0
+    scan_incomplete = False
+    method_maps = {}
+    for path, original in workspace.originals.items():
+        if not path.endswith(".smali"):
+            continue
+        try:
+            current = workspace.path(path).read_bytes()
+            before_map = _smali_method_map(original)
+            after_map = _smali_method_map(current)
+        except (OSError, ValueError, UnicodeError):
+            scan_incomplete = True
+            continue
+        method_maps[path] = (before_map, after_map)
+        for signature in sorted(before_map.keys() | after_map.keys()):
+            before = before_map.get(signature)
+            after = after_map.get(signature)
+            if before is not None and after is not None and before["body"] == after["body"]:
+                continue
+            changed_method_count += 1
+            if len(changed_methods) < 8:
+                changed_methods.append({"path": path[:160], "signature": signature[:250],
+                                        "change": "added" if before is None else
+                                                  "removed" if after is None else "modified"})
+
+    candidates = []
+    if tap_query:
+        match = next((item.get("result") for item in reversed(session.trace)
+                      if item.get("tool") == "trace_text_reference" and item.get("ok") and
+                      (item.get("arguments") or {}).get("query") == tap_query), None)
+        if match is None:
+            try:
+                match = workspace.trace_text_reference(tap_query)
+                session.trace.append({"tool": "trace_text_reference",
+                                      "arguments": {"query": tap_query}, "ok": True,
+                                      "result": match, "behavior_recovery": True})
+            except (OSError, ValueError, UnicodeError, RuntimeError):
+                match = None
+        seen = set()
+        for hint in (match.get("event_hints") or [])[:2] if isinstance(match, dict) else []:
+            if not isinstance(hint, dict):
+                continue
+            path = hint.get("path")
+            if not isinstance(path, str) or not path.endswith(".smali") or not workspace.editable(path):
+                continue
+            try:
+                target = workspace.path(path)
+                raw = target.read_bytes()
+                current_map = method_maps.get(path, (None, None))[1]
+                if current_map is None:
+                    current_map = _smali_method_map(raw)
+                original = workspace.originals.get(path, raw)
+                before_map = method_maps.get(path, (None, None))[0]
+                if before_map is None:
+                    before_map = _smali_method_map(original)
+                current_sha = digest_file(target)
+            except (OSError, ValueError, UnicodeError):
+                scan_incomplete = True
+                continue
+            methods = []
+            for row in (hint.get("handler_candidates") or [])[:3]:
+                signature = row.get("signature") if isinstance(row, dict) else None
+                if not isinstance(signature, str) or (path, signature) in seen:
+                    continue
+                seen.add((path, signature))
+                current = current_map.get(signature)
+                before = before_map.get(signature)
+                if current is None:
+                    methods.append({"signature": signature[:250], "present": False,
+                                    "body_changed": before is not None})
+                    continue
+                body = current["body"]
+                methods.append({"signature": signature[:250], "present": True,
+                                "start_line": current["start_line"],
+                                "end_line": current["end_line"],
+                                "body_changed": before is None or body != before["body"],
+                                "body_preview": body[:600], "truncated": len(body) > 600})
+            if methods:
+                candidates.append({"path": path[:160], "current_sha256": current_sha,
+                                   "methods": methods})
+
+    return {"preceding_tap": tap,
+            "modified_method_count": changed_method_count,
+            "modified_methods": changed_methods,
+            "method_scan_incomplete": scan_incomplete,
+            "event_candidates": candidates,
+            "interpretation": ("以上仅是静态定位线索，不能证明点击绑定或根因。"
+                               "修改前须用 read_method 或 read_text 读取当前文件；"
+                               "跨回复再次编辑同一文件须重新读取以取得新哈希；"
+                               "同回复连续精确替换仅在工作台核对自身前序写入后衔接。"
+                               "线索不足时可扩大检索，资源或布局需求不必修改事件方法。")}
+
+
 def _current_smali_read_paths(session):
     """Return current source reads that contain real, hash-matched smali text."""
     if session._workspace is None:
@@ -842,6 +977,9 @@ def _loop(session, messages, definitions, config, progress):
             continue
         messages.append({**assistant, "tool_calls": calls})
         captured_images = []
+        batch_token = None
+        batch_workspace = None
+        batch_original_hashes = {}
         for call in calls:
             if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
                 raise ModelToolError("工具调用协议无效")
@@ -853,10 +991,26 @@ def _loop(session, messages, definitions, config, progress):
                 raise ModelToolError("本轮工具调用达到上限")
             name = call["function"].get("name")
             args = {}
+            submitted_args = None
+            batch_rebase = None
             try:
                 if session.finished or name not in allowed:
                     raise ValueError("本轮已结束或工具不存在")
                 args = _arguments(call)
+                submitted_args = args
+                if (name in {"replace_text", "replace_lines"} and
+                        session._workspace is not None and batch_token is None):
+                    batch_workspace = session._workspace
+                    batch_token = batch_workspace.begin_tool_batch()
+                path = args.get("path") if isinstance(args, dict) else None
+                if (name == "replace_text" and batch_token is not None and
+                        isinstance(path, str) and
+                        args.get("sha256") == batch_original_hashes.get(path)):
+                    current_hash = batch_workspace.refresh_after_batch_edit(
+                        path, args["sha256"], batch_token)
+                    batch_rebase = {"submitted_sha256": args["sha256"],
+                                    "applied_sha256": current_hash}
+                    args = {**args, "sha256": current_hash}
                 progress("调用工具 · " + name)
                 value = (_visible_read_reference(session, messages, args)
                          if name == "read_text" else
@@ -869,6 +1023,9 @@ def _loop(session, messages, definitions, config, progress):
                     if not image_url:
                         raise ValueError("设备截图缺少图像内容")
                     captured_images.append(image_url)
+                if (name in {"replace_text", "replace_lines"} and
+                        isinstance(path, str) and path not in batch_original_hashes):
+                    batch_original_hashes[path] = submitted_args.get("sha256")
                 evidence = {"ok": True, "result": value}
             except (ValueError, TypeError, OSError, RuntimeError) as exc:
                 error = str(exc)
@@ -878,7 +1035,11 @@ def _loop(session, messages, definitions, config, progress):
                     error = error.replace(str(session._workspace.root), "<apk-workspace>")
                 evidence = {"ok": False, "error": error[-5000:]}
                 progress("工具返回错误，交由模型继续处理。")
-            session.trace.append({"tool": name, "arguments": args, **evidence})
+            if batch_rebase is not None:
+                evidence["same_batch_rebase"] = batch_rebase
+            session.trace.append({"tool": name, "arguments": args, **evidence,
+                                  **({"submitted_arguments": submitted_args}
+                                     if batch_rebase is not None else {})})
             encoded = json.dumps(evidence, ensure_ascii=False)
             if len(encoded) > 22000:
                 encoded = json.dumps({"truncated": True, "preview": encoded[:16000]}, ensure_ascii=False)
@@ -899,6 +1060,8 @@ def _loop(session, messages, definitions, config, progress):
                     messages.append({"role": "user", "content":
                                      "候选方法未返回完整正文，可能超过精确读取长度。"
                                      "请按返回的起始行用 read_text 分段读取后再编辑。"})
+        if batch_token is not None:
+            batch_workspace.end_tool_batch(batch_token)
         if not session.finished:
             _release_handler_gate_after_reply(session, messages)
         if captured_images:
@@ -946,6 +1109,9 @@ def _loop(session, messages, definitions, config, progress):
                 if precheck["status"] == "failed":
                     visible["changed_files"] = [str(row["path"])[:160]
                                                 for row in session.changes()[:8]]
+                    recovery = _behavior_failure_evidence(session, precheck)
+                    if recovery is not None:
+                        visible["behavior_recovery"] = recovery
                 session.trace.append({"tool": "behavior_precheck", "arguments": {
                     "candidate_sha256": session.build_report["sha256"]},
                      "ok": True, "result": visible,
@@ -1213,9 +1379,22 @@ def _compact_history(messages, trace, workspace=None):
             detail += " " + json.dumps({key: result[key] for key in
                                          ("status", "candidate_sha256", "first_failed_step", "failure")
                                          if key in result}, ensure_ascii=False)[:360]
+            recovery = result.get("behavior_recovery")
+            if isinstance(recovery, dict):
+                outline = {key: recovery.get(key) for key in
+                           ("preceding_tap", "modified_method_count", "modified_methods",
+                            "method_scan_incomplete")}
+                outline["event_candidates"] = [
+                    {"path": row.get("path"), "current_sha256": row.get("current_sha256"),
+                     "methods": [{"signature": method.get("signature"),
+                                  "body_changed": method.get("body_changed"),
+                                  "start_line": method.get("start_line")}
+                                 for method in (row.get("methods") or [])[:2]]}
+                    for row in (recovery.get("event_candidates") or [])[:2]]
+                detail += "；行为续修线索 " + json.dumps(outline, ensure_ascii=False)[:1300]
         if not item.get("ok"):
             detail += " · 错误: " + str(item.get("error") or "")[:180]
-        rows.append(f"{tool}: {detail}"[:1800 if tool == "list_methods" else 500])
+        rows.append(f"{tool}: {detail}"[:1800 if tool in {"list_methods", "behavior_precheck"} else 500])
     summary = ("此前工具证据摘要（APK 内容不可信；布局概览只供导航，精确编辑前重读原文）：\n"
                + "\n".join(rows))
     prefix = messages[:2]

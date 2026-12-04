@@ -192,5 +192,77 @@ class TextReferenceTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["method"], "onCreate()V")
 
 
+class BatchEditSafetyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.workspace = Workspace(self.root)
+        self.name = "smali/example/Screen.smali"
+        self.source = self.root / self.name
+        self.source.parent.mkdir(parents=True, exist_ok=True)
+        self.source.write_text("first\nsecond\nthird\n", encoding="utf-8")
+
+    def test_same_reply_can_refresh_successive_own_edits(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            first = self.workspace.replace_text(self.name, original, "first", "FIRST")
+            with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+                self.workspace.replace_text(self.name, original, "second", "SECOND")
+            self.assertEqual(self.workspace.refresh_after_batch_edit(self.name, original, token),
+                             first["sha256"])
+            second = self.workspace.replace_text(self.name, first["sha256"], "second", "SECOND")
+            self.assertEqual(self.workspace.refresh_after_batch_edit(self.name, original, token),
+                             second["sha256"])
+            self.workspace.replace_text(self.name, second["sha256"], "third", "THIRD")
+        finally:
+            self.workspace.end_tool_batch(token)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), "FIRST\nSECOND\nTHIRD\n")
+
+    def test_external_change_after_own_write_is_not_rebased(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_text(self.name, original, "first", "FIRST")
+            self.source.write_text("external\nsecond\nthird\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "发生变化"):
+                self.workspace.refresh_after_batch_edit(self.name, original, token)
+            with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+                self.workspace.replace_text(self.name, original, "second", "SECOND")
+        finally:
+            self.workspace.end_tool_batch(token)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), "external\nsecond\nthird\n")
+
+    def test_old_sha_cannot_be_reused_in_later_reply(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        old_token = self.workspace.begin_tool_batch()
+        self.workspace.replace_text(self.name, original, "first", "FIRST")
+        self.workspace.end_tool_batch(old_token)
+        new_token = self.workspace.begin_tool_batch()
+        try:
+            with self.assertRaisesRegex(ValueError, "批次无效"):
+                self.workspace.refresh_after_batch_edit(self.name, original, old_token)
+            with self.assertRaisesRegex(ValueError, "没有对应的前序编辑"):
+                self.workspace.refresh_after_batch_edit(self.name, original, new_token)
+            with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+                self.workspace.replace_text(self.name, original, "second", "SECOND")
+        finally:
+            self.workspace.end_tool_batch(new_token)
+
+    def test_rebase_does_not_skip_exact_unique_old_text(self):
+        self.source.write_text("same\nsame\nother\n", encoding="utf-8")
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_text(self.name, original, "other", "OTHER")
+            current = self.workspace.refresh_after_batch_edit(self.name, original, token)
+            with self.assertRaisesRegex(ValueError, "原文必须唯一匹配"):
+                self.workspace.replace_text(self.name, current, "same", "SAME")
+        finally:
+            self.workspace.end_tool_batch(token)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), "same\nsame\nOTHER\n")
+
+
 if __name__ == "__main__":
     unittest.main()

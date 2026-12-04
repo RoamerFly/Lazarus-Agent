@@ -4,6 +4,7 @@ import fnmatch
 import hashlib
 from pathlib import PurePosixPath
 import re
+import secrets
 import xml.etree.ElementTree as ET
 
 
@@ -37,6 +38,44 @@ class Workspace:
         self.read_hashes = {}
         self.originals = {}
         self.revision = 0
+        self._tool_batch_token = None
+        self._tool_batch_writes = {}
+
+    def begin_tool_batch(self):
+        """Open one model reply's ordered tool calls for safe same-reply edits."""
+        if self._tool_batch_token is not None:
+            raise ValueError("上一批工具调用尚未结束")
+        self._tool_batch_token = secrets.token_hex(16)
+        self._tool_batch_writes = {}
+        return self._tool_batch_token
+
+    def end_tool_batch(self, token):
+        if token != self._tool_batch_token or token is None:
+            raise ValueError("工具调用批次无效")
+        self._tool_batch_token = None
+        self._tool_batch_writes = {}
+
+    def refresh_after_batch_edit(self, path, original_sha256, token):
+        """Refresh a read hash only after this batch's own verified prior write.
+
+        The caller may use the returned SHA for a later edit in the same
+        assistant reply. The original SHA remains required so an unrelated
+        stale edit cannot be silently rebased.
+        """
+        if token is None or token != self._tool_batch_token:
+            raise ValueError("工具调用批次无效")
+        if not self.editable(path):
+            raise ValueError("该文件不属于可编辑的 APK 代码或资源")
+        write = self._tool_batch_writes.get(path)
+        if (write is None or original_sha256 != write["original_sha256"] or
+                not isinstance(original_sha256, str)):
+            raise ValueError("本批次没有对应的前序编辑，请先读取当前文件")
+        raw, _ = self._text(path)
+        current = digest(raw)
+        if current != write["current_sha256"]:
+            raise ValueError("文件在本批次编辑后发生变化，请重新读取当前文件")
+        self.read_hashes[path] = current
+        return current
 
     def path(self, name):
         if (not isinstance(name, str) or not name or len(name) > 400 or
@@ -585,6 +624,12 @@ class Workspace:
         self.path(path).write_bytes(updated)
         self.revision += 1
         self.read_hashes.pop(path, None)
+        if self._tool_batch_token is not None:
+            previous = self._tool_batch_writes.get(path)
+            self._tool_batch_writes[path] = {
+                "original_sha256": previous["original_sha256"] if previous else digest(raw),
+                "current_sha256": digest(updated),
+            }
         return {"path": path, "sha256": digest(updated), "revision": self.revision}
 
     def create_text_file(self, path, content):
@@ -615,6 +660,7 @@ class Workspace:
             target.write_bytes(original)
         del self.originals[path]
         self.read_hashes.pop(path, None)
+        self._tool_batch_writes.pop(path, None)
         self.revision += 1
         return {"restored": path, "revision": self.revision}
 

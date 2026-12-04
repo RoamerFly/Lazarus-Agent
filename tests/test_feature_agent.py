@@ -598,6 +598,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertIn("Unsaved", seen[index])
                 self.assertIn("changed_files", seen[index])
                 self.assertIn("AndroidManifest.xml", seen[index])
+                self.assertIn("preceding_tap", seen[index])
             name, arguments = calls[index]
             return {"role": "assistant", "content": "", "tool_calls": [{
                 "id": str(index), "function": {"name": name,
@@ -629,6 +630,86 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn("<manifest changed-again/>", seen[1])
         _compact_history(messages, session.trace)
         self.assertIn("Unsaved", json.dumps(messages, ensure_ascii=False))
+        self.assertIn("preceding_tap", json.dumps(messages, ensure_ascii=False))
+
+    def test_behavior_failure_evidence_distinguishes_fields_from_executable_methods(self):
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True)
+        source.write_text(".class public Lexample/Screen;\n"
+                          ".field private notice:I\n"
+                          ".method public onClick()V\n"
+                          "    .locals 0\n"
+                          "    return-void\n"
+                          ".end method\n", encoding="utf-8")
+        resource = self.root / "res/values/strings.xml"
+        resource.parent.mkdir(parents=True)
+        resource.write_text("<resources/>", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "tap", "value": "Save"},
+                                    {"action": "expect", "value": "Saved"}]
+        session.trace.append({"tool": "trace_text_reference", "ok": True,
+                              "arguments": {"query": "Save"}, "result": {"event_hints": [
+                                  {"path": name, "handler_candidates": [
+                                      {"signature": "onClick()V"}]}]}})
+        read = session.workspace.read_text(resource.relative_to(self.root).as_posix())
+        session.workspace.replace_text("res/values/strings.xml", read["sha256"],
+                                       "<resources/>", "<resources><string name='saved'>Saved</string></resources>")
+        read = session.workspace.read_text(name)
+        session.workspace.replace_text(name, read["sha256"],
+                                       ".field private notice:I", ".field private notice:Z")
+        failure = {"status": "failed", "first_failed_step": {"index": 2,
+                   "action": "expect", "value": "Saved"}}
+        evidence = feature_agent._behavior_failure_evidence(session, failure)
+        self.assertEqual(evidence["preceding_tap"], {"index": 1, "text": "Save"})
+        self.assertEqual(evidence["modified_method_count"], 0)
+        self.assertEqual(evidence["modified_methods"], [])
+        candidate = evidence["event_candidates"][0]
+        self.assertEqual(candidate["path"], name)
+        self.assertEqual(candidate["current_sha256"], digest(source.read_bytes()))
+        self.assertFalse(candidate["methods"][0]["body_changed"])
+        self.assertIn("return-void", candidate["methods"][0]["body_preview"])
+        with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+            session.workspace.replace_text(name, candidate["current_sha256"],
+                                           "return-void", "nop\n    return-void")
+
+        current = session.workspace.read_method(name, "onClick()V")
+        session.workspace.replace_text(name, current["sha256"],
+                                       "return-void", "nop\n    return-void")
+        repaired = feature_agent._behavior_failure_evidence(session, failure)
+        self.assertEqual(repaired["modified_method_count"], 1)
+        self.assertEqual(repaired["modified_methods"][0]["signature"], "onClick()V")
+        self.assertTrue(repaired["event_candidates"][0]["methods"][0]["body_changed"])
+
+    def test_behavior_failure_evidence_skips_nonbehavior_and_nonlocal_tap(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "tap", "value": "Save"},
+                                    {"action": "cold_start"},
+                                    {"action": "expect", "value": "Saved"}]
+        with patch.object(session.workspace, "trace_text_reference") as scan:
+            self.assertIsNone(feature_agent._behavior_failure_evidence(
+                session, {"status": "passed", "first_failed_step": {"index": 3}}))
+            evidence = feature_agent._behavior_failure_evidence(
+                session, {"status": "failed", "first_failed_step": {"index": 3}})
+        scan.assert_not_called()
+        self.assertIsNone(evidence["preceding_tap"])
+        self.assertEqual(evidence["event_candidates"], [])
+
+    def test_behavior_failure_evidence_scans_a_tap_missing_from_preflight(self):
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, object())
+        session.acceptance_steps = [{"action": "tap", "value": "Open item"},
+                                    {"action": "expect", "value": "Item opened"}]
+        with patch.object(session.workspace, "trace_text_reference",
+                          return_value={"event_hints": []}) as scan:
+            evidence = feature_agent._behavior_failure_evidence(
+                session, {"status": "failed", "first_failed_step": {"index": 2}})
+        scan.assert_called_once_with("Open item")
+        self.assertEqual(evidence["preceding_tap"]["text"], "Open item")
+        self.assertEqual(evidence["event_candidates"], [])
+        self.assertTrue(session.trace[-1]["behavior_recovery"])
 
     def test_early_behavior_check_does_not_repeat_model_requested_build(self):
         session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
@@ -1770,3 +1851,73 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["successful_build_count"], 1)
         self.assertFalse(result["tool_trace"][2]["ok"])
         self.assertNotIn("provider-continuation", (self.root/"out/agent-trace.json").read_text(encoding="utf-8"))
+
+    def test_same_reply_text_edits_rebase_only_own_successful_write(self):
+        name = "AndroidManifest.xml"
+        original = self.ws.read_text(name)["sha256"]
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.workspace.read_text(name)
+        replies = [
+            [("replace_text", {"path": name, "sha256": original,
+                               "old": "<manifest", "new": "<manifest data='yes'"}),
+             ("replace_text", {"path": name, "sha256": original,
+                               "old": "/>", "new": " />"})],
+            [("finish", {"outcome": "analysis", "summary": "done"})],
+        ]
+        seen = []
+
+        def model(_url, _payload, _key, **_kwargs):
+            index = len(seen)
+            seen.append(index)
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"{index}-{position}", "function": {
+                    "name": tool, "arguments": json.dumps(arguments)}}
+                for position, (tool, arguments) in enumerate(replies[index])]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "change behavior"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertEqual((self.root / name).read_text(encoding="utf-8"),
+                         "<manifest data='yes' />")
+        self.assertTrue(all(row["ok"] for row in session.trace))
+        self.assertEqual(session.trace[1]["submitted_arguments"]["sha256"], original)
+        self.assertEqual(session.trace[1]["same_batch_rebase"]["applied_sha256"],
+                         session.trace[0]["result"]["sha256"])
+        self.assertEqual(session.trace[1]["arguments"]["sha256"],
+                         session.trace[0]["result"]["sha256"])
+
+    def test_later_reply_cannot_reuse_prior_edit_hash(self):
+        name = "AndroidManifest.xml"
+        original = self.ws.read_text(name)["sha256"]
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.workspace.read_text(name)
+        replies = [
+            [("replace_text", {"path": name, "sha256": original,
+                               "old": "<manifest", "new": "<manifest data='yes'"})],
+            [("replace_text", {"path": name, "sha256": original,
+                               "old": "/>", "new": " />"})],
+            [("finish", {"outcome": "analysis", "summary": "stale edit rejected"})],
+        ]
+        count = []
+
+        def model(_url, _payload, _key, **_kwargs):
+            index = len(count)
+            count.append(index)
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": str(index), "function": {"name": tool,
+                    "arguments": json.dumps(arguments)}} for tool, arguments in replies[index]]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "change behavior"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertTrue(session.trace[0]["ok"])
+        self.assertFalse(session.trace[1]["ok"])
+        self.assertIn("请先读取当前文件", session.trace[1]["error"])
+        self.assertEqual((self.root / name).read_text(encoding="utf-8"),
+                         "<manifest data='yes'/>")

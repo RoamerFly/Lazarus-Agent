@@ -21,9 +21,9 @@
 
 ## 本地验证
 
-当前本机桌面版 v0.6.54 已完成[首轮事件方法引导的离线回归、便携自检和受控启动](docs/validation/2026-12-04-v0654-handler-gate.md)，尚未用真实模型复测。v0.6.52 用 Sensor Readout 2.4 [跑通离线修复和 Android 16 独立重装](docs/validation/2026-12-04-v0652-engineering.md)。v0.6.53 的[受控 Flash 功能改造](docs/validation/2026-12-04-v0653-open-feature-flash.md)仍在第 7 步失败，候选只作为待验证草稿；异机 Windows 和 ARM64 真机尚待验证。
+当前本机桌面版 v0.6.55 已加入[行为预检失败线索和同回复连续编辑的安全哈希刷新](docs/validation/2026-12-04-v0655-behavior-recovery.md)；Python 共 344 项，342 项通过、2 项跳过，Node 13 项通过，便携自检和受控桌面启动通过。同版 Sensor Readout 2.4 离线回归复现原包安装拒绝，修复包在 Android 16 x86_64 安装、启动、导出，并在另一全新模拟器独立重装进入详情页，安装哈希与导出件一致。**v0.6.55 尚未进行真实 Flash 功能复测，也没有本版功能改造完成的 APK。**上一版 [v0.6.54 真实 Flash 试验](docs/validation/2026-12-04-v0654-open-feature-flash.md)在第 7 步失败，最终候选仅为草稿。异机 Windows 和 ARM64 真机尚待验证。
 
-本地复核入口见 [v0.6.54 评委说明](docs/F01-v0.6.54-评委复核说明.md)；下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。
+本地复核入口见 [v0.6.55 评委说明](docs/F01-v0.6.55-评委复核说明.md)；下一步验收见 [F01 优化与验收计划](docs/F01-参赛优化与验收计划.md)。
 
 ## 开发
 
