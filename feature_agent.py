@@ -120,6 +120,7 @@ IMPLEMENTATION_EXPAND_SCOPE_TOOL = _tool(
 NAVIGATION_TOOL_NAMES = {"trace_text_reference", "read_text", "list_methods", "read_method",
                          "replace_text", "replace_lines", "create_text_file", "restore_file",
                          "build_apk", "localize_resources", "finish"}
+HANDLER_METHOD_TOOL_NAMES = {"read_method", "list_methods", "finish"}
 
 
 PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，自己决定需要的证据和工具步骤。
@@ -196,6 +197,8 @@ class Session:
         self.implementation_scope_expanded = False
         self.navigation_scope_active = False
         self.navigation_scope_expanded = False
+        self.navigation_handler_gate_active = False
+        self.navigation_handler_candidates = set()
 
     def observe_model_usage(self, usage, model, fingerprint):
         identity = {"model": str(model)[:120], "fingerprint": str(fingerprint)[:120] if fingerprint else None}
@@ -230,6 +233,7 @@ class Session:
                     raise ValueError("请说明当前证据缺少什么，才能恢复完整工具集")
                 self.implementation_scope_expanded = True
                 self.navigation_scope_expanded = True
+                self.navigation_handler_gate_active = False
             return {"scope": "full-apk", "reason": reason.strip()}
         if name == "search_error" and set(args) == {"query"} and self.lookup:
             if self.lookup_count >= 2:
@@ -463,14 +467,31 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                 references = _text_reference_evidence(session)
                 if references:
                     input_evidence["ui_text_references"] = references
-                    session.navigation_scope_active = (not feedback_image and not runtime_context and any(
-                        row.get("method") and row.get("path", "").endswith(".smali")
+                    session.navigation_handler_candidates = {
+                        (hint["path"], row["signature"])
                         for match in references.get("matches", [])
-                        for row in match.get("code_candidates", [])))
+                        for hint in match.get("event_hints", [])
+                        if isinstance(hint.get("path"), str) and hint["path"].endswith(".smali")
+                        for row in hint.get("handler_candidates", [])
+                        if isinstance(row.get("signature"), str) and row["signature"]
+                    }
+                    session.navigation_scope_active = (not feedback_image and not runtime_context and
+                        not resume_trace and (
+                        any(row.get("method") and row.get("path", "").endswith(".smali")
+                            for match in references.get("matches", [])
+                            for row in match.get("code_candidates", [])) or
+                        bool(session.navigation_handler_candidates)))
                     if session.navigation_scope_active:
+                        session.navigation_handler_gate_active = (bool(
+                            session.navigation_handler_candidates) and not resume_trace)
                         input_evidence["navigation_scope"] = (
                             "已找到静态方法候选；先用精确方法工具核对事件路径。"
                             "若证据不足，可用 expand_scope 说明原因并恢复完整检索。")
+                        if session.navigation_handler_gate_active:
+                            input_evidence["navigation_scope"] += (
+                                "当前先读取事件方法候选；读取后开放常规导航与编辑工具。"
+                                "若需求只涉及资源或布局，事件方法无关，可用 expand_scope 说明原因，"
+                                "立即恢复完整工具集。")
                     messages[1] = {"role": "user", "content": user_content(
                         json.dumps(input_evidence, ensure_ascii=False), feedback_image, config)}
             try:
@@ -675,6 +696,15 @@ def _current_smali_read_paths(session):
     return paths
 
 
+def _release_handler_gate_after_reply(session, messages):
+    """The precise-method tool surface applies to only the first model reply."""
+    if session.navigation_handler_gate_active:
+        session.navigation_handler_gate_active = False
+        messages.append({"role": "user", "content":
+                         "首轮未读取事件方法候选；现已开放常规导航与编辑工具。"
+                         "请依据现有静态线索定位执行路径，必要时扩大检索。"})
+
+
 def _loop(session, messages, definitions, config, progress):
     from model_feedback import text_context_size
 
@@ -716,7 +746,13 @@ def _loop(session, messages, definitions, config, progress):
                                  "广泛列表、全文搜索与设备工具暂时收起；"
                                  "若现有证据不足，请用 expand_scope 说明具体缺失的信息，立即恢复完整工具集。"})
         focused = session.focused_stack and not session.scope_expanded and session.build_count == 0
-        offered = ([tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
+        handler_gate = (session.navigation_handler_gate_active and not session.focused_stack and
+                        not session.navigation_scope_expanded and
+                        not session.implementation_scope_expanded and
+                        session.build_count == 0 and session._workspace is not None)
+        offered = ([tool for tool in definitions if tool["function"]["name"] in HANDLER_METHOD_TOOL_NAMES]
+                   + [IMPLEMENTATION_EXPAND_SCOPE_TOOL]) if handler_gate else (
+                   [tool for tool in definitions if tool["function"]["name"] in FOCUSED_TOOL_NAMES]
                    + [EXPAND_SCOPE_TOOL]) if focused else (
                    [tool for tool in definitions if tool["function"]["name"] in IMPLEMENTATION_TOOL_NAMES]
                    + [IMPLEMENTATION_EXPAND_SCOPE_TOOL]) if (
@@ -802,6 +838,7 @@ def _loop(session, messages, definitions, config, progress):
         if not isinstance(calls, list) or not 1 <= len(calls) <= 8:
             messages.append(assistant)
             messages.append({"role": "user", "content": "请继续使用工具，或调用 finish 返回明确的结论。"})
+            _release_handler_gate_after_reply(session, messages)
             continue
         messages.append({**assistant, "tool_calls": calls})
         captured_images = []
@@ -846,6 +883,24 @@ def _loop(session, messages, definitions, config, progress):
             if len(encoded) > 22000:
                 encoded = json.dumps({"truncated": True, "preview": encoded[:16000]}, ensure_ascii=False)
             messages.append({"role": "tool", "tool_call_id": call_id, "content": encoded})
+            if (name == "read_method" and session.navigation_handler_gate_active and
+                    isinstance(args, dict) and any(
+                        args.get("path") == path and args.get("method") in
+                        {signature, signature.split("(", 1)[0]}
+                        for path, signature in session.navigation_handler_candidates)):
+                # A stale signature or oversized method must not trap the Agent
+                # in the narrow first-read tool surface.
+                session.navigation_handler_gate_active = False
+                if not evidence["ok"]:
+                    messages.append({"role": "user", "content":
+                                     "静态事件方法候选未能精确读取；签名可能变化。"
+                                     "请用 list_methods 或 read_text 重新定位，必要时 expand_scope。"})
+                elif not isinstance(value, dict) or not value.get("content"):
+                    messages.append({"role": "user", "content":
+                                     "候选方法未返回完整正文，可能超过精确读取长度。"
+                                     "请按返回的起始行用 read_text 分段读取后再编辑。"})
+        if not session.finished:
+            _release_handler_gate_after_reply(session, messages)
         if captured_images:
             for old in messages[2:]:
                 parts = old.get("content") if old.get("role") == "user" else None

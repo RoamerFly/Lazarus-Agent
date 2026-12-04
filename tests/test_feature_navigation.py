@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_workspace import Workspace
-from feature_agent import Session, _compact_history, _text_reference_evidence, run, tool_definitions
+from feature_agent import Session, _compact_history, _loop, _text_reference_evidence, run, tool_definitions
 
 
 class FeatureNavigationTests(unittest.TestCase):
@@ -27,6 +27,17 @@ class FeatureNavigationTests(unittest.TestCase):
         (self.root / "smali/example/Screen.smali").write_text(
             ".class public Lexample/Screen;\n.method public onCreate()V\n"
             "    const/high16 v0, 0x7f010000\n.end method\n", encoding="utf-8")
+
+    @staticmethod
+    def handler_references(signature="onCreate()V"):
+        return {"matches": [{"text": "Open record", "code_candidates": [{
+            "path": "smali/example/Screen.smali", "method": "onCreate()V"}],
+            "event_hints": [{"path": "smali/example/Screen.smali",
+                             "handler_candidates": [{"signature": signature}]}]}]}
+
+    def prefetch_handler_references(self, session, signature="onCreate()V"):
+        session.workspace  # Real prefetch decodes the APK before returning static hints.
+        return self.handler_references(signature)
 
     def test_tool_and_prefetch_expose_static_candidates_without_marking_file_read(self):
         session = Session(self.root, Path("source.apk"), self.root / "out.apk",
@@ -117,6 +128,266 @@ class FeatureNavigationTests(unittest.TestCase):
         self.assertEqual(result["outcome"], "analysis")
         self.assertEqual(len(requests), 3)
         self.assertEqual(result["tool_trace"][1], {"tool": "expand_scope", "ok": True})
+
+    def test_handler_hint_requires_precise_method_read_before_regular_navigation(self):
+        requests = []
+
+        def event_only(session):
+            references = self.prefetch_handler_references(session)
+            references["matches"][0]["code_candidates"] = []
+            return references
+
+        def model(url, payload, key, **kwargs):
+            requests.append(payload)
+            names = {row["function"]["name"] for row in payload["tools"]}
+            if len(requests) == 1:
+                self.assertEqual(names, {"read_method", "list_methods", "expand_scope", "finish"})
+                tool, args = "read_method", {"path": "smali/example/Screen.smali",
+                                             "method": "onCreate()V"}
+            else:
+                self.assertIn("read_text", names)
+                self.assertIn("replace_text", names)
+                self.assertIn("build_apk", names)
+                self.assertNotIn("list_files", names)
+                tool, args = "finish", {"outcome": "analysis", "summary": "方法已核对"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(len(requests)), "function": {"name": tool,
+                                                 "arguments": json.dumps(args)}}]}
+
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._text_reference_evidence",
+                    side_effect=event_only),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("source.apk"), self.root / "candidate.apk", Path("tools"),
+                         36, "source", "点击 Open record 后处理记录", {
+                             "url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, acceptance_steps=[
+                             {"action": "tap", "value": "Open record"},
+                             {"action": "expect", "value": "Opened"}])
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(result["tool_trace"][0], {"tool": "read_method", "ok": True})
+        self.assertEqual(len(requests), 2)
+
+    def test_handler_hint_gate_expires_after_first_reply_without_precise_read(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        for first in ("list_methods", "no_tools"):
+            with self.subTest(first=first):
+                requests = []
+
+                def model(url, payload, key, **kwargs):
+                    requests.append(payload)
+                    names = {row["function"]["name"] for row in payload["tools"]}
+                    if len(requests) == 1:
+                        self.assertEqual(names, {"read_method", "list_methods",
+                                                 "expand_scope", "finish"})
+                        if first == "no_tools":
+                            return {"role": "assistant", "content": "需要更多线索"}
+                        tool, args = "list_methods", {"path": "smali/example/Screen.smali"}
+                    else:
+                        self.assertIn("read_text", names)
+                        self.assertIn("replace_text", names)
+                        self.assertNotIn("list_files", names)
+                        self.assertIn("首轮未读取事件方法候选", json.dumps(
+                            payload["messages"], ensure_ascii=False))
+                        tool, args = "finish", {"outcome": "analysis", "summary": "继续检查代码"}
+                    return {"role": "assistant", "content": "", "tool_calls": [{
+                        "id": str(len(requests)), "function": {"name": tool,
+                                                       "arguments": json.dumps(args)}}]}
+
+                with (patch("feature_agent.inspect_package", return_value=facts),
+                      patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+                      patch("feature_agent._text_reference_evidence",
+                            side_effect=self.prefetch_handler_references),
+                      patch("feature_agent._request", side_effect=model)):
+                    result = run(Path("source.apk"), self.root / f"{first}-candidate.apk",
+                                 Path("tools"), 36, "source", "点击 Open record 后处理记录", {
+                                     "url": "http://local", "model": "stub", "key": ""},
+                                 lambda _: None, acceptance_steps=[
+                                     {"action": "tap", "value": "Open record"},
+                                     {"action": "expect", "value": "Opened"}])
+                self.assertEqual(result["outcome"], "analysis")
+                self.assertEqual(len(requests), 2)
+
+    def test_resource_request_can_expand_handler_hint_and_keep_full_tools(self):
+        requests = []
+
+        def model(url, payload, key, **kwargs):
+            requests.append(payload)
+            names = {row["function"]["name"] for row in payload["tools"]}
+            number = len(requests)
+            if number == 1:
+                self.assertNotIn("read_text", names)
+                self.assertIn("资源或布局", json.dumps(payload["messages"], ensure_ascii=False))
+                tool, args = "expand_scope", {
+                    "reason": "本需求只修改文字和布局，静态点击回调无关，需要读取资源文件"}
+            elif number == 2:
+                self.assertIn("list_files", names)
+                kwargs["observe_usage"]({"prompt_tokens": 3900, "completion_tokens": 100,
+                                         "total_tokens": 4000}, "stub", None)
+                tool, args = "read_method", {"path": "smali/example/Screen.smali",
+                                             "method": "onCreate()V"}
+            else:
+                self.assertIn("list_files", names)
+                self.assertIn("search_text", names)
+                self.assertNotIn("expand_scope", names)
+                tool, args = "finish", {"outcome": "analysis", "summary": "已恢复完整检索"}
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": str(number), "function": {"name": tool,
+                                              "arguments": json.dumps(args)}}]}
+
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._text_reference_evidence",
+                    side_effect=self.prefetch_handler_references),
+              patch("feature_agent._request", side_effect=model),
+              patch.dict(os.environ, {"REVIVER_AGENT_MODEL_TOKEN_CAP": "10000"})):
+            result = run(Path("source.apk"), self.root / "candidate.apk", Path("tools"),
+                         36, "source", "修改 Open record 的文字和布局", {
+                             "url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, acceptance_steps=[
+                             {"action": "tap", "value": "Open record"},
+                             {"action": "expect", "value": "Opened"}])
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(result["tool_trace"][0], {"tool": "expand_scope", "ok": True})
+        self.assertEqual(len(requests), 3)
+
+    def test_handler_hint_long_or_stale_method_can_recover_with_read_text(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        for case in ("stale", "long"):
+            with self.subTest(case=case):
+                if case == "long":
+                    (self.root / "smali/example/Screen.smali").write_text(
+                        ".class public Lexample/Screen;\n.method public large()V\n"
+                        "    .locals 0\n" + "    nop\n" * 4000 +
+                        ".end method\n", encoding="utf-8")
+                signature = "missing()V" if case == "stale" else "large()V"
+                requests = []
+
+                def model(url, payload, key, **kwargs):
+                    requests.append(payload)
+                    names = {row["function"]["name"] for row in payload["tools"]}
+                    if len(requests) == 1:
+                        self.assertNotIn("read_text", names)
+                        tool, args = "read_method", {"path": "smali/example/Screen.smali",
+                                                     "method": signature}
+                    else:
+                        self.assertIn("read_text", names)
+                        self.assertIn("expand_scope", names)
+                        self.assertIn("候选方法", json.dumps(payload["messages"], ensure_ascii=False))
+                        tool, args = "finish", {"outcome": "analysis", "summary": "继续分段定位"}
+                    return {"role": "assistant", "content": "", "tool_calls": [{
+                        "id": str(len(requests)), "function": {"name": tool,
+                                                       "arguments": json.dumps(args)}}]}
+
+                with (patch("feature_agent.inspect_package", return_value=facts),
+                      patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+                      patch("feature_agent._text_reference_evidence",
+                            side_effect=lambda session: self.prefetch_handler_references(
+                                session, signature)),
+                      patch("feature_agent._request", side_effect=model)):
+                    result = run(Path("source.apk"), self.root / f"{case}-candidate.apk",
+                                 Path("tools"), 36, "source", "点击 Open record 后处理记录", {
+                                     "url": "http://local", "model": "stub", "key": ""},
+                                 lambda _: None, acceptance_steps=[
+                                     {"action": "tap", "value": "Open record"},
+                                     {"action": "expect", "value": "Opened"}])
+                self.assertEqual(result["outcome"], "analysis")
+                self.assertEqual(result["tool_trace"][0]["ok"], case == "long")
+                self.assertEqual(len(requests), 2)
+
+    def test_handler_hint_runtime_feedback_does_not_force_method_gate(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        requests = []
+
+        def model(url, payload, key, **kwargs):
+            requests.append(payload)
+            names = {row["function"]["name"] for row in payload["tools"]}
+            self.assertIn("list_files", names)
+            self.assertIn("read_text", names)
+            self.assertNotIn("expand_scope", names)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "done", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "先查看运行问题"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._text_reference_evidence",
+                    side_effect=self.prefetch_handler_references),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("source.apk"), self.root / "candidate.apk", Path("tools"),
+                         36, "source", "运行中偶尔报错", {
+                             "url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, runtime_context={"error": "intermittent"},
+                         acceptance_steps=[{"action": "tap", "value": "Open record"},
+                                           {"action": "expect", "value": "Opened"}])
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(len(requests), 1)
+
+    def test_resume_without_edits_keeps_prefetch_but_full_toolset(self):
+        facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}
+        requests = []
+
+        def model(url, payload, key, **kwargs):
+            requests.append(payload)
+            names = {row["function"]["name"] for row in payload["tools"]}
+            self.assertIn("read_text", names)
+            self.assertIn("read_method", names)
+            self.assertIn("list_files", names)
+            self.assertNotIn("expand_scope", names)
+            self.assertIn("ui_text_references", json.loads(payload["messages"][1]["content"]))
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "done", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "依据已有轨迹继续检查"})}}]}
+
+        with (patch("feature_agent.inspect_package", return_value=facts),
+              patch("feature_agent.decoded_apk", return_value=nullcontext(self.root)),
+              patch("feature_agent._resume_draft", return_value=[]),
+              patch("feature_agent._text_reference_evidence",
+                    side_effect=self.prefetch_handler_references),
+              patch("feature_agent._request", side_effect=model)):
+            result = run(Path("source.apk"), self.root / "candidate.apk", Path("tools"),
+                         36, "source", "继续检查 Open record", {
+                             "url": "http://local", "model": "stub", "key": ""},
+                         lambda _: None, resume_trace=Path("old-trace.json"),
+                         acceptance_steps=[{"action": "tap", "value": "Open record"},
+                                           {"action": "expect", "value": "Opened"}])
+        self.assertEqual(result["outcome"], "analysis")
+        self.assertEqual(len(requests), 1)
+
+    def test_same_reply_screen_capture_is_recorded_before_finish_returns(self):
+        class Tester:
+            def capture_screen(self):
+                return {"jpeg": b"\xff\xd8\xffsample", "width": 1, "height": 1}
+
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, Tester())
+        session.vision_enabled = True
+        session.artifact = self.root / "signed.apk"
+        session.built_revision = session.workspace.revision
+        session.build_report = {"sha256": "a" * 64}
+        session.device_report = {"installed_sha256": "a" * 64}
+        messages = [{"role": "system", "content": "rules"},
+                    {"role": "user", "content": "check screen"}]
+
+        def model(url, payload, key, **kwargs):
+            names = {row["function"]["name"] for row in payload["tools"]}
+            self.assertIn("capture_screen", names)
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "image", "function": {"name": "capture_screen", "arguments": "{}"}},
+                {"id": "done", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "analysis", "summary": "已查看截图"})}}]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, messages, tool_definitions(True, vision_available=True),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertTrue(session.finished)
+        self.assertEqual(len(session.screen_captures), 1)
+        self.assertTrue(any(isinstance(row.get("content"), list) and any(
+            part.get("type") == "image_url" for part in row["content"])
+            for row in messages if row.get("role") == "user"))
 
     def test_runtime_feedback_does_not_hide_full_toolset(self):
         requests = []
