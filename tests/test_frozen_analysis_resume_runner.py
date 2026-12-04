@@ -119,6 +119,136 @@ class FrozenAnalysisResumeTests(unittest.TestCase):
             signed._tree_inventory(self.job))
         write(self.feedback, self.frozen)
 
+    def _second_analysis_fixture(self):
+        """A second no-APK turn keeps the same signed source and adds a draft."""
+        next_id = "5" * 32
+        second_round = self.root / "build/second-analysis"
+        second_job = second_round / "storage/data/jobs" / self.base.job
+        shutil.copytree(self.job, second_job)
+        signing = second_round / "storage/data/signing"
+        signing.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self.base.signing, signing)
+        second_exe = self.root / "build/second-analysis-portable/Lazarus-Agent.exe"
+        second_exe.parent.mkdir(parents=True)
+        shutil.copy2(self.analysis_exe, second_exe)
+        second_trace = write(second_job / "feature-candidates" / next_id /
+                             "agent-trace.json", {
+            "source_sha256": digest(self.base.candidate), "changes": [],
+            "build_count": 0, "model_calls": 3,
+            "model_usage": {"total_tokens": 1500},
+            "tools": [{"tool": "read_method", "ok": True,
+                       "arguments": {"path": "smali/example/Screen.smali",
+                                     "method": "onCreate()V"},
+                       "result": {"path": "smali/example/Screen.smali",
+                                  "signature": "public onCreate()V"}}]})
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        state["last_feature_draft"] = next_id
+        state["messages"].append({"role": "user", "text": self.frozen["feedback_text"],
+                                  "base_sha256": digest(self.base.candidate),
+                                  "acceptance_steps": self.base.steps,
+                                  "acceptance_targets": [36]})
+        second_state = write(second_job / "state.json", state)
+        _, prior_meta, prior_inputs = analysis.preflight(
+            self.feedback, self.root / "build/next", self.base.manifest)
+        second_receipt = write(second_round / "receipt.json", {
+            **prior_meta, "status": "ready", "outcome": "no-new-candidate",
+            "cleanup_ok": True,
+            "cleanup": {"relay_closed": True, "exe_cleared": True,
+                        "adb_clear": True},
+            "workbench_acceptance_passed": False,
+            "runtime_context_sha256": hashlib.sha256(json.dumps(
+                prior_inputs["runtime"], ensure_ascii=False,
+                sort_keys=True).encode()).hexdigest(),
+            "relay": {"calls": 3, "tokens": 1500, "error": ""},
+            "traces": [{"run_id": next_id, "sha256": digest(second_trace),
+                        "model_calls": 3, "model_usage": {"total_tokens": 1500},
+                        "build_count": 0}]})
+        second_frozen = {**self.frozen,
+                         "schema": 2,
+                         "prior_analysis_feedback": "tools/analysis.json",
+                         "prior_analysis_feedback_sha256": digest(self.feedback),
+                         "analysis_round": "build/second-analysis",
+                         "analysis_receipt_sha256": digest(second_receipt),
+                         "analysis_state_sha256": digest(second_state),
+                         "analysis_trace_sha256": digest(second_trace),
+                         "analysis_job_inventory_sha256": signed._inventory_sha256(
+                             signed._tree_inventory(second_job)),
+                         "analysis_exe_copy":
+                             "build/second-analysis-portable/Lazarus-Agent.exe",
+                         "analysis_exe_sha256": digest(second_exe),
+                         "analysis_run_id": next_id}
+        second_feedback = write(self.root / "tools/analysis-chain.json", second_frozen)
+        return (second_frozen, second_feedback, second_round, second_job,
+                second_receipt, second_state, second_trace)
+
+    def test_schema2_recursively_binds_latest_draft_and_signed_source(self):
+        frozen, feedback, round_dir, job, receipt, state, trace = (
+            self._second_analysis_fixture())
+        with patch.object(signed.subprocess, "run",
+                          side_effect=AssertionError("device touched")):
+            checked, meta, inputs = analysis.preflight(
+                feedback, self.root / "build/next", self.base.manifest)
+        self.assertEqual(checked["schema"], 2)
+        self.assertEqual(meta["analysis_run_id"], frozen["analysis_run_id"])
+        self.assertEqual(meta["prior_analysis_feedback_sha256"],
+                         digest(self.feedback))
+        self.assertEqual(meta["previous_candidate_sha256"], digest(self.base.candidate))
+        self.assertEqual(meta["previous_state_sha256"], digest(state))
+        self.assertEqual(inputs["previous"], round_dir)
+        self.assertEqual(inputs["job_dir"], job)
+        copied = signed.copy_frozen_job(self.root / "build/next", meta, inputs)
+        self.assertEqual(digest(copied / "feature-candidates" /
+                                frozen["analysis_run_id"] / "agent-trace.json"),
+                         digest(trace))
+
+    def test_schema2_rejects_parent_mismatch_and_cycle(self):
+        frozen, feedback, *_ = self._second_analysis_fixture()
+        frozen["prior_analysis_feedback_sha256"] = "0" * 64
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "missing or changed"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+        frozen["prior_analysis_feedback"] = "tools/analysis-chain.json"
+        frozen["prior_analysis_feedback_sha256"] = digest(feedback)
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "repeats or is too deep|missing or changed"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+
+    def test_schema2_rejects_current_turn_screenshot_after_refreeze(self):
+        frozen, feedback, _, job, receipt, state_path, _ = (
+            self._second_analysis_fixture())
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["messages"][-1]["attachment"] = "old.png"
+        write(state_path, state)
+        frozen["analysis_state_sha256"] = digest(state_path)
+        frozen["analysis_job_inventory_sha256"] = signed._inventory_sha256(
+            signed._tree_inventory(job))
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "feedback did not use"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+
+    def test_schema2_rejects_refrozen_receipt_chain_change(self):
+        frozen, feedback, _, _, receipt_path, _, _ = (
+            self._second_analysis_fixture())
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt["analysis_trace_sha256"] = "0" * 64
+        write(receipt_path, receipt)
+        frozen["analysis_receipt_sha256"] = digest(receipt_path)
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "frozen no-APK turn"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+
+    def test_schema2_rejects_non_integer_schema_and_task_drift(self):
+        frozen, feedback, *_ = self._second_analysis_fixture()
+        frozen["schema"] = True
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "Unsupported frozen analysis"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+        frozen["schema"] = 2
+        frozen["feedback_text"] = "unrelated request"
+        write(feedback, frozen)
+        with self.assertRaisesRegex(ValueError, "changes the signed failed task"):
+            analysis.preflight(feedback, self.root / "build/next", self.base.manifest)
+
     def test_preflight_is_file_only_and_binds_unchanged_signed_source(self):
         with patch.object(signed.subprocess, "run", side_effect=AssertionError("device touched")):
             frozen, meta, inputs = analysis.preflight(

@@ -24,6 +24,8 @@ FIELDS = {
     "failed_step", "signing_material", "model", "additional_call_cap",
     "additional_token_threshold", "feedback_text",
 }
+CHAIN_FIELDS = FIELDS | {"prior_analysis_feedback", "prior_analysis_feedback_sha256"}
+MAX_ANALYSIS_CHAIN_DEPTH = 8
 
 
 def _round(name: str, build_root: Path) -> Path:
@@ -35,17 +37,24 @@ def _round(name: str, build_root: Path) -> Path:
     return path
 
 
-def preflight(feedback_path: Path, out: Path,
-              signing_manifest: Path) -> tuple[dict, dict, dict]:
-    """Bind both rounds, their one signed source and the analysis-only trace."""
+def preflight(feedback_path: Path, out: Path, signing_manifest: Path, *,
+              current_exe_path: Path | None = None,
+              _visited: frozenset[Path] = frozenset()) -> tuple[dict, dict, dict]:
+    """Bind a signed source and a bounded chain of analysis-only drafts."""
     feedback_path, out = feedback_path.resolve(), out.resolve()
     build_root = (ROOT / "build").resolve()
+    if feedback_path in _visited or len(_visited) >= MAX_ANALYSIS_CHAIN_DEPTH:
+        raise ValueError("Frozen analysis feedback chain repeats or is too deep")
+    visited = _visited | {feedback_path}
     if (not feedback_path.is_relative_to(ROOT) or not feedback_path.is_file() or
             out == build_root or not out.is_relative_to(build_root) or out.exists()):
         raise ValueError("Use a repository feedback JSON and fresh ignored build/ output")
     frozen = json.loads(feedback_path.read_text(encoding="utf-8"))
-    if (not isinstance(frozen, dict) or set(frozen) != FIELDS or
-            frozen.get("schema") != 1 or frozen.get("signing_material") != signed.SIGNING_MATERIAL or
+    schema = frozen.get("schema") if isinstance(frozen, dict) else None
+    expected_fields = (FIELDS if type(schema) is int and schema == 1 else
+                       CHAIN_FIELDS if type(schema) is int and schema == 2 else None)
+    if (expected_fields is None or set(frozen) != expected_fields or
+            frozen.get("signing_material") != signed.SIGNING_MATERIAL or
             frozen.get("model") != "deepseek-flash" or
             type(frozen.get("additional_call_cap")) is not int or
             not 1 <= frozen["additional_call_cap"] <= 5 or
@@ -69,8 +78,28 @@ def preflight(feedback_path: Path, out: Path,
         frozen["analysis_exe_sha256"])
     if analysis_exe.name != "Lazarus-Agent.exe":
         raise ValueError("Analysis EXE copy must be a packaged Lazarus-Agent.exe")
-    base, _, base_meta, base_inputs = signed.preflight(
-        base_path, out, signing_manifest, current_exe_path=analysis_exe)
+    if frozen["schema"] == 1:
+        base, _, base_meta, base_inputs = signed.preflight(
+            base_path, out, signing_manifest, current_exe_path=analysis_exe)
+    else:
+        prior_path = signed._file(
+            signed._relative(frozen["prior_analysis_feedback"], ROOT),
+            frozen["prior_analysis_feedback_sha256"])
+        prior, base_meta, base_inputs = preflight(
+            prior_path, out, signing_manifest,
+            current_exe_path=analysis_exe, _visited=visited)
+        if (prior["signed_feedback"] != frozen["signed_feedback"] or
+                prior["signed_feedback_sha256"] != frozen["signed_feedback_sha256"] or
+                prior["job_id"] != frozen["job_id"] or
+                prior["signed_candidate_id"] != frozen["signed_candidate_id"] or
+                prior["failed_step"] != frozen["failed_step"] or
+                prior["model"] != frozen["model"] or
+                prior["additional_call_cap"] != frozen["additional_call_cap"] or
+                prior["additional_token_threshold"] != frozen["additional_token_threshold"] or
+                prior["feedback_text"] != frozen["feedback_text"]):
+            raise ValueError("Analysis feedback chain changes the signed failed task")
+        # The signed baseline is the immutable root of every analysis turn.
+        base = json.loads(base_path.read_text(encoding="utf-8"))
     if (base_meta["job_id"] != frozen["job_id"] or
             base_meta["prior_candidate_id"] != frozen["signed_candidate_id"] or
             base_meta["current_exe_sha256"] != frozen["analysis_exe_sha256"] or
@@ -80,7 +109,8 @@ def preflight(feedback_path: Path, out: Path,
             base["additional_token_threshold"] != frozen["additional_token_threshold"] or
             base["feedback_text"] != frozen["feedback_text"]):
         raise ValueError("Analysis continuation changes the signed failed task")
-    signed._file(signed.EXE, frozen["current_exe_sha256"])
+    checked_exe = current_exe_path if current_exe_path is not None else signed.EXE
+    signed._file(checked_exe, frozen["current_exe_sha256"])
     analysis = _round(frozen["analysis_round"], build_root)
     receipt_path = signed._file(analysis / "receipt.json",
                                 frozen["analysis_receipt_sha256"])
@@ -94,25 +124,10 @@ def preflight(feedback_path: Path, out: Path,
             not all((receipt.get("cleanup") or {}).get(key) is True for key in
                     ("relay_closed", "exe_cleared", "adb_clear")) or
             receipt.get("workbench_acceptance_passed") is not False or
-            receipt.get("feedback_sha256") != frozen["signed_feedback_sha256"] or
-            receipt.get("case_sha256") != base_meta["case_sha256"] or
-            receipt.get("baseline_receipt_sha256") != base_meta["baseline_receipt_sha256"] or
-            receipt.get("previous_receipt_sha256") != base_meta["previous_receipt_sha256"] or
-            receipt.get("previous_acceptance_sha256") != base_meta["previous_acceptance_sha256"] or
-            receipt.get("previous_candidate_sha256") != base_meta["previous_candidate_sha256"] or
-            receipt.get("previous_trace_sha256") != base_meta["previous_trace_sha256"] or
-            receipt.get("previous_state_sha256") != base_meta["previous_state_sha256"] or
-            receipt.get("previous_exe_sha256") != base_meta["previous_exe_sha256"] or
+            any(receipt.get(key) != value for key, value in base_meta.items()) or
             receipt.get("current_exe_sha256") != frozen["analysis_exe_sha256"] or
             receipt.get("source_sha256") != base_meta["source_sha256"] or
             receipt.get("next_source_sha256") != base_meta["previous_candidate_sha256"] or
-            receipt.get("target_api") != base_meta["target_api"] or
-            receipt.get("job_id") != frozen["job_id"] or
-            receipt.get("prior_candidate_id") != frozen["signed_candidate_id"] or
-            receipt.get("failed_step") != frozen["failed_step"] or
-            receipt.get("model") != "deepseek-flash" or
-            receipt.get("additional_call_cap") != frozen["additional_call_cap"] or
-            receipt.get("additional_token_threshold") != frozen["additional_token_threshold"] or
             receipt.get("runtime_context_sha256") != hashlib.sha256(json.dumps(
                 base_inputs["runtime"], ensure_ascii=False,
                 sort_keys=True).encode()).hexdigest() or
@@ -192,7 +207,10 @@ def preflight(feedback_path: Path, out: Path,
                 "analysis_exe_sha256": signed.sha(analysis_exe),
                 "analysis_run_id": run_id,
                 "previous_state_sha256": signed.sha(state_path),
-                "current_exe_sha256": signed.sha(signed.EXE)}
+                "current_exe_sha256": signed.sha(checked_exe)}
+    if frozen["schema"] == 2:
+        metadata["prior_analysis_feedback_sha256"] = frozen[
+            "prior_analysis_feedback_sha256"]
     inputs = {**base_inputs, "previous": analysis, "job_dir": job_dir,
               "job_inventory": inventory}
     return frozen, metadata, inputs

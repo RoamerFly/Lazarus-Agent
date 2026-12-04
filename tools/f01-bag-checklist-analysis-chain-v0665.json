@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "signed_feedback": "tools/f01-bag-checklist-behavior-feedback-v0663.json",
+  "signed_feedback_sha256": "43c0b272370a6b23618681eb0f28ba1a549f57432c51174d705070a4f04027d9",
+  "prior_analysis_feedback": "tools/f01-bag-checklist-analysis-resume-v0664.json",
+  "prior_analysis_feedback_sha256": "7c355c594de4aeada7492def94b4439ce3d63a870530102239346f256d09cc52",
+  "analysis_round": "build/f01-v0664-bag-analysis-resume-live",
+  "analysis_receipt_sha256": "56ec31d8e6b7c9e57e4cfed4ec53db642dba3abc4ea93e86b3b30d3d9964385d",
+  "analysis_state_sha256": "009b3adf0e05cee6bc0f0055f67504a206860c0c16c94f0754cf38189f50901d",
+  "analysis_trace_sha256": "ae4658a3a230126f399807cbff76318ce7d1c7f30ee42e45c0431648909a1a16",
+  "analysis_job_inventory_sha256": "f4eb113eec517a63469ec6d6b70d95f2b63185b69e0f3db18887f61dcf4d38d8",
+  "analysis_exe_copy": "build/f01-v0664-clean-portable/Lazarus-Agent.exe",
+  "analysis_exe_sha256": "1772b12aec7f25097d9b80bb4f62fb9740bd5cee52df5b1ae12993a99eb57e99",
+  "current_exe_sha256": "1de1388c7d32924894eb43d5f9aaa016e3550050acbdabe7047b47edb585f0c7",
+  "job_id": "8a5ef2cb5a2146af811499f40dff3173",
+  "signed_candidate_id": "521a940c110f491cb7cd40bc148e5ded",
+  "analysis_run_id": "a963f53ef4ec456387074e68a5d55e86",
+  "failed_step": {
+    "index": 5,
+    "action": "expect",
+    "value": "Charger: packed",
+    "status": "failed"
+  },
+  "signing_material": {
+    "mode": "ignored-local-hash-sidecar",
+    "files": ["lab.p12", "lab.pass"]
+  },
+  "model": "deepseek-flash",
+  "additional_call_cap": 5,
+  "additional_token_threshold": 30000,
+  "feedback_text": "同一任务的上一轮候选 APK 已在 Android 16 安装并启动，但独立验收第 5 步失败：点击 Pack Charger 后本次显示 Charger: packed，冷启动后却没有保持 packed。请以当前签名候选为基础继续分析和修改，完成原需求中的逐项状态持久化与 Reset all 清空，并按固定的 16 步重新验证。若仍有失败，请准确报告失败步骤，不要把安装启动当成功能完成。"
+}
