@@ -2092,6 +2092,151 @@ class WorkspaceTests(unittest.TestCase):
                                   "result": session.workspace.read_text(**args)})
         return session, name, source
 
+    def _synthetic_header_preedit_fixture(self):
+        """A class header read exposes generated bridges before useful methods."""
+        name = "smali/example/Screen.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        padding = "    nop # " + "x" * 33 + "\n"
+        methods = (
+            ("public constructor <init>()V", 2),
+            ("static synthetic access$000()V", 3),
+            ("static synthetic access$100()V", 3),
+            ("private load()V", 28),
+            ("private mark()V", 8),
+            ("private read()V", 50),
+            ("private clear()V", 12),
+            ("private save()V", 35),
+            ("public open()V", 120),
+        )
+        source.write_text(".class public Lexample/Screen;\n" + "".join(
+            f".method {signature}\n    .locals 1\n" +
+            ("    const/4 v0, 0x1\n" if signature == "public open()V" else
+             "    const/4 v0, 0x0\n" if signature == "private clear()V" else "") +
+            padding * count + "    return-void\n.end method\n"
+            for signature, count in methods), encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.request = "Preserve the changed state after restart"
+        args = {"path": name, "start_line": 1, "line_count": 180}
+        session.trace.append({"tool": "read_text", "arguments": args, "ok": True,
+                              "result": session.workspace.read_text(**args)})
+        for method in ("save()V", "clear()V", "open()V"):
+            session.trace.append({"tool": "read_method",
+                                  "arguments": {"path": name, "method": method},
+                                  "ok": True, "result": session.workspace.read_method(name, method)})
+        return session, name, source
+
+    def test_preedit_prefers_explicit_and_ordinary_methods_over_generated_bridges(self):
+        session, name, source = self._synthetic_header_preedit_fixture()
+        initial = [row["signature"] for row in session.trace[0]["result"]["method_context"]]
+        self.assertEqual(initial[:5], ["<init>()V", "access$000()V",
+                                       "access$100()V", "load()V", "mark()V"])
+        lengths = {method: len(session.workspace.read_method(name, method)["content"])
+                   for method in ("open()V", "clear()V", "save()V", "load()V",
+                                  "mark()V", "<init>()V", "access$000()V")}
+        # Match the observed v64 shape: three direct reads use ~7.4k chars;
+        # two generated methods would fit but displace load/mark unnecessarily.
+        self.assertTrue(5_000 <= lengths["open()V"] <= 5_700)
+        self.assertTrue(500 <= lengths["clear()V"] <= 700)
+        self.assertTrue(1_450 <= lengths["save()V"] <= 1_750)
+        self.assertTrue(1_200 <= lengths["load()V"] <= 1_450)
+        self.assertTrue(350 <= lengths["mark()V"] <= 500)
+        self.assertLess(sum(lengths[key] for key in (
+            "open()V", "clear()V", "save()V", "<init>()V", "access$000()V")),
+            feature_agent.MAX_PREEDIT_RESCUE_TOTAL_CHARS)
+        rescue = feature_agent._preedit_budget_rescue(
+            session, tool_definitions(False), [{"role": "system", "content": "rules"},
+                                              {"role": "user", "content": session.request}])
+        self.assertIsNotNone(rescue)
+        content = rescue[0][1]["content"]
+        self.assertEqual(rescue[2]["method_count"], 5)
+        self.assertEqual(content.count(digest(source.read_bytes())), 5)
+        for method in ("open()V", "clear()V", "save()V", "load()V", "mark()V"):
+            self.assertIn(".method ", content)
+            self.assertIn(method, content.split("\n其他方法仅为已核对的签名导航；", 1)[0])
+        bodies = content.split("\n其他方法仅为已核对的签名导航；", 1)[0]
+        self.assertNotIn(".method public constructor <init>()V", bodies)
+        self.assertNotIn(".method static synthetic access$000()V", bodies)
+        self.assertNotIn(".method static synthetic access$100()V", bodies)
+        self.assertIn("access$100()V", content)
+        self.assertLess(bodies.index(".method public open()V"),
+                        bodies.index(".method private load()V"))
+
+    def test_preedit_retains_generated_methods_when_they_are_only_evidence(self):
+        session, name, source = self._synthetic_header_preedit_fixture()
+        session.trace = session.trace[:1]
+        original = source.read_text(encoding="utf-8")
+        source.write_text(original.split(".method private load()V", 1)[0],
+                          encoding="utf-8")
+        current_args = {"path": name, "start_line": 1, "line_count": 180}
+        session.trace[0]["result"] = session.workspace.read_text(**current_args)
+        rescue = feature_agent._preedit_budget_rescue(
+            session, tool_definitions(False), [{"role": "system", "content": "rules"},
+                                              {"role": "user", "content": session.request}])
+        self.assertIsNotNone(rescue)
+        self.assertGreaterEqual(rescue[2]["method_count"], 1)
+        self.assertIn("<init>()V", rescue[0][1]["content"])
+
+    def test_generated_header_selection_still_edits_under_observed_30k_budget(self):
+        session, name, source = self._synthetic_header_preedit_fixture()
+        session.model_usage["total_tokens"] = 20_814
+        session.last_agent_prompt_tokens = 8_775
+        session.last_agent_request_chars = 25_777
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            evidence = payload["messages"][1]["content"]
+            self.assertIn(".method private load()V", evidence)
+            self.assertIn(".method private mark()V", evidence)
+            self.assertNotIn(".method static synthetic access$000()V", evidence)
+            self.assertEqual({tool["function"]["name"] for tool in payload["tools"]},
+                             {"replace_text", "build_apk", "finish", "expand_scope"})
+            kwargs["observe_usage"]({"prompt_tokens": 4_800,
+                                      "completion_tokens": 500,
+                                      "total_tokens": 5_300}, "stub", None)
+            sha = digest(source.read_bytes())
+            actions = [("replace_text", {"path": name, "sha256": sha,
+                                          "old": "    const/4 v0, 0x1",
+                                          "new": "    const/4 v0, 0x2"}),
+                       ("replace_text", {"path": name, "sha256": sha,
+                                          "old": "    const/4 v0, 0x0",
+                                          "new": "    const/4 v0, 0x3"}),
+                       ("build_apk", {}),
+                       ("finish", {"outcome": "needs_input",
+                                   "summary": "构建后等待独立行为验收"})]
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": str(index), "function": {"name": tool,
+                                                 "arguments": json.dumps(args)}}
+                for index, (tool, args) in enumerate(actions)]}
+
+        def build():
+            session.build_count += 1
+            session.artifact = self.root / "signed.apk"
+            session.artifact.write_bytes(b"signed candidate")
+            session.build_report = {"sha256": digest(session.artifact.read_bytes())}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "30000"}),
+              patch.object(session, "build", side_effect=build)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request},
+                            {"role": "assistant", "content": "prior reads " * 1800}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(session.model_request_metrics[0]["compaction"].startswith("preedit"))
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertEqual(sum(row["tool"] == "replace_text" and row["ok"]
+                             for row in session.trace), 2)
+        self.assertTrue(any(row["tool"] == "build_apk" and row["ok"]
+                            for row in session.trace))
+        self.assertLess(session.model_usage["total_tokens"], 30_000)
+
     def test_multi_helper_preedit_rescue_includes_five_current_bodies(self):
         session, name, source = self._multi_helper_preedit_fixture()
         self.assertGreater(len(session.trace[-1]["result"]["content"]), 5_963)

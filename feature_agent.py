@@ -1479,7 +1479,22 @@ def _preedit_budget_rescue(session, definitions, messages):
                     verified.get("content") != previous["content"] or
                     verified.get("method_context") != previous["method_context"]):
                 continue
-            for pointer in previous["method_context"]:
+            # A broad read_text can start at a class header, where compiler
+            # helpers appear before the application methods the model needs.
+            # Keep all verified locations, but spend the limited body budget
+            # on ordinary methods first. Explicit read_method calls above
+            # retain their trace order and are never demoted by this ranking.
+            def generated(pointer):
+                if not isinstance(pointer, dict):
+                    return 2
+                signature = pointer.get("signature")
+                if not isinstance(signature, str):
+                    return 2
+                name = signature.split("(", 1)[0]
+                return int(name in {"<init>", "<clinit>"} or
+                           name.startswith(("access$", "-$$Nest$")))
+
+            for pointer in sorted(previous["method_context"], key=generated):
                 if not isinstance(pointer, dict):
                     continue
                 signature = pointer.get("signature")
