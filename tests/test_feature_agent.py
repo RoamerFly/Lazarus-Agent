@@ -2033,6 +2033,179 @@ class WorkspaceTests(unittest.TestCase):
                 "ok": True, "result": method})
         return session, name, source
 
+    def _read_text_preedit_fixture(self, *, long_lines=130):
+        """Replay a class read and two focused read_text calls without read_method."""
+        name = "smali/example/Checklist.smali"
+        source = self.root / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(
+            ".class public Lexample/Checklist;\n"
+            ".method private clear()V\n    .locals 1\n"
+            "    const/4 v0, 0x0\n    return-void\n.end method\n"
+            ".method private save()V\n    .locals 1\n" +
+            "    nop # separate persistence helper\n" * 53 +
+            "    return-void\n.end method\n"
+            ".method public open()V\n    .locals 1\n"
+            "    const/4 v0, 0x1\n" +
+            "    nop # ordinary application instruction padding\n" * long_lines +
+            "    return-void\n.end method\n", encoding="utf-8")
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.request = "Keep changes after cold start and clear them on reset"
+        open_line = session.workspace.read_method(name, "open()V")["start_line"]
+        for args in (dict(path=name), dict(path=name, start_line=2, line_count=5),
+                     dict(path=name, start_line=2, line_count=95),
+                     dict(path=name, start_line=open_line, line_count=180)):
+            session.trace.append({"tool": "read_text", "arguments": args, "ok": True,
+                                  "result": session.workspace.read_text(**args)})
+        return session, name, source
+
+    def test_read_text_preedit_rescue_binds_two_full_current_methods(self):
+        session, name, source = self._read_text_preedit_fixture()
+        self.assertFalse(any(row["tool"] == "read_method" for row in session.trace))
+        self.assertEqual(len(session.trace[-2]["result"]["method_context"]), 3)
+        self.assertGreater(len(session.trace[-1]["result"]["content"]), 5_963)
+        self.assertGreater(len(session.workspace.read_method(name, "open()V")["content"]),
+                           4_000)
+        rescue = feature_agent._preedit_budget_rescue(
+            session, tool_definitions(False), [{"role": "system", "content": "rules"},
+                                              {"role": "user", "content": session.request}])
+        self.assertIsNotNone(rescue)
+        prompt, offered, identity = rescue
+        evidence = prompt[1]["content"]
+        self.assertIn(session.request, evidence)
+        self.assertEqual(evidence.count(digest(source.read_bytes())), 2)
+        self.assertIn(".method public open()V", evidence)
+        self.assertIn(".method private clear()V", evidence)
+        self.assertNotIn(".method private save()V", evidence)
+        self.assertEqual(identity["method_count"], 2)
+        self.assertEqual({row["function"]["name"] for row in offered},
+                         {"replace_text", "build_apk", "finish", "expand_scope"})
+        self.assertNotIn("read_text", {row["function"]["name"] for row in offered})
+
+    def test_read_text_preedit_rescue_edits_two_methods_and_builds_under_30k_cap(self):
+        session, name, source = self._read_text_preedit_fixture()
+        session.model_usage["total_tokens"] = 21_194
+        session.last_agent_prompt_tokens = 7_387
+        session.last_agent_request_chars = 20_759
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            self.assertEqual({row["function"]["name"] for row in payload["tools"]},
+                             {"replace_text", "build_apk", "finish", "expand_scope"})
+            self.assertIn(".method public open()V", payload["messages"][1]["content"])
+            self.assertIn(".method private clear()V", payload["messages"][1]["content"])
+            kwargs["observe_usage"]({"prompt_tokens": 4_000, "completion_tokens": 500,
+                                      "total_tokens": 4_500}, "stub", None)
+            sha = digest(source.read_bytes())
+            actions = [("replace_text", {"path": name, "sha256": sha,
+                                          "old": "    const/4 v0, 0x1",
+                                          "new": "    const/4 v0, 0x2"}),
+                       ("replace_text", {"path": name, "sha256": sha,
+                                          "old": "    const/4 v0, 0x0",
+                                          "new": "    const/4 v0, 0x3"}),
+                       ("build_apk", {}),
+                       ("finish", {"outcome": "needs_input",
+                                   "summary": "已修改并构建，待独立复测"})]
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": str(index), "function": {"name": tool,
+                                                 "arguments": json.dumps(args)}}
+                for index, (tool, args) in enumerate(actions)]}
+
+        def build():
+            session.build_count += 1
+            session.artifact = self.root / "signed.apk"
+            session.artifact.write_bytes(b"signed candidate")
+            session.build_report = {"sha256": digest(session.artifact.read_bytes())}
+            session.built_revision = session.workspace.revision
+            return {"built": True, "sha256": session.build_report["sha256"]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "30000"}),
+              patch.object(session, "build", side_effect=build)):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request},
+                            {"role": "assistant", "content": "prior reads " * 2500}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(session.model_request_metrics[0]["compaction"], "preedit")
+        self.assertEqual(session.outcome["outcome"], "needs_input")
+        self.assertTrue(any(row["tool"] == "build_apk" and row["ok"]
+                            for row in session.trace))
+        self.assertEqual(sum(row["tool"] == "replace_text" and row["ok"]
+                             for row in session.trace), 2)
+        self.assertLess(session.model_usage["total_tokens"], 30_000)
+
+    def test_read_text_preedit_rescue_early_threshold_and_invalid_evidence(self):
+        session, _, _ = self._read_text_preedit_fixture()
+        session.model_usage["total_tokens"] = 16_700
+        session.last_agent_prompt_tokens = 7_387
+        session.last_agent_request_chars = 20_759
+        seen = []
+
+        def model(_url, payload, _key, **kwargs):
+            seen.append(payload)
+            kwargs["observe_usage"]({"prompt_tokens": 3_000, "completion_tokens": 100,
+                                      "total_tokens": 3_100}, "stub", None)
+            return {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "finish", "function": {"name": "finish", "arguments": json.dumps({
+                    "outcome": "needs_input", "summary": "需要更多代码证据"})}}]}
+
+        with (patch("feature_agent._request", side_effect=model),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "30000"})):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": session.request}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""},
+                  lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(session.model_request_metrics[0]["compaction"], "preedit-early")
+        self.assertGreaterEqual(next(row["result"]["continuation_reserve"]
+                                     for row in session.trace if row.get("preedit_budget_rescue")),
+                                4096)
+
+        for variant in ("stale", "tampered_context", "truncated", "image", "long"):
+            with self.subTest(variant=variant):
+                invalid, _, source = self._read_text_preedit_fixture(
+                    long_lines=190 if variant == "long" else 130)
+                messages = [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": invalid.request}]
+                if variant == "stale":
+                    source.write_text(source.read_text(encoding="utf-8") + "# changed\n",
+                                      encoding="utf-8")
+                elif variant == "tampered_context":
+                    invalid.trace[-1]["result"]["method_context"][0]["signature"] = "fake()V"
+                    invalid.trace = invalid.trace[-1:]
+                elif variant == "truncated":
+                    invalid.trace[-1]["result"]["truncated"] = True
+                    invalid.trace = invalid.trace[-1:]
+                elif variant == "image":
+                    messages[1]["content"] = [{"type": "text", "text": invalid.request},
+                                              {"type": "image_url", "image_url": {
+                                                  "url": "data:image/png;base64,AA=="}}]
+                elif variant == "long":
+                    invalid.trace = invalid.trace[-1:]
+                self.assertIsNone(feature_agent._preedit_budget_rescue(
+                    invalid, tool_definitions(False), messages))
+
+    def test_read_text_preedit_rescue_insufficient_budget_never_calls_model(self):
+        session, _, _ = self._read_text_preedit_fixture()
+        session.model_usage["total_tokens"] = 29_500
+        session.last_agent_prompt_tokens = 7_387
+        session.last_agent_request_chars = 20_759
+        with (patch("feature_agent._request", side_effect=AssertionError("unexpected model")),
+              patch.dict("os.environ", {"REVIVER_AGENT_MODEL_TOKEN_CAP": "30000"})):
+            with self.assertRaisesRegex(ModelToolError, "预计下一次模型请求将超过"):
+                _loop(session, [{"role": "system", "content": "rules"},
+                                {"role": "user", "content": session.request}],
+                      tool_definitions(False),
+                      {"url": "http://local", "model": "stub", "key": ""},
+                      lambda _: None)
+        self.assertFalse(any(row.get("preedit_budget_rescue") for row in session.trace))
+
     def test_preedit_budget_rescue_uses_exact_current_method_then_edits_and_builds(self):
         session, name, source = self._preedit_rescue_fixture()
         session.model_usage["total_tokens"] = 43_925
