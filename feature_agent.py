@@ -1227,11 +1227,39 @@ def _loop(session, messages, definitions, config, progress):
         if model_cap < MAX_MODEL_TOKENS and session.last_agent_prompt_tokens:
             projected = (session.last_agent_prompt_tokens * request_chars * 5 //
                          (4 * max(session.last_agent_request_chars or 1, 1))) + 512
-            if session.model_usage["total_tokens"] + projected >= token_limit:
+            remaining = token_limit - session.model_usage["total_tokens"]
+            early_rescue = None
+            if session.model_usage["total_tokens"] * 100 >= token_limit * 55:
+                early_rescue = _preedit_budget_rescue(session, definitions, messages)
+            if early_rescue is not None:
+                rescue_messages, rescue_tools, rescue_identity = early_rescue
+                rescue_chars = (text_context_size(rescue_messages) +
+                                len(json.dumps(rescue_tools, ensure_ascii=False)))
+                rescue_projected = (session.last_agent_prompt_tokens * rescue_chars * 5 //
+                                    (4 * max(session.last_agent_request_chars or 1, 1))) + 512
+                continuation_reserve = 4096
+                if rescue_projected + 1536 + continuation_reserve < remaining:
+                    request_max_tokens = min(4096, remaining - rescue_projected -
+                                             continuation_reserve)
+                    session.trace.append({"tool": "context_compaction",
+                                          "arguments": rescue_identity, "ok": True,
+                                          "result": {
+                                              "trigger": "early",
+                                              "before_projected_tokens": projected,
+                                              "after_projected_tokens": rescue_projected,
+                                              "reply_budget": request_max_tokens,
+                                              "continuation_reserve": continuation_reserve},
+                                          "preedit_budget_rescue": True})
+                    messages, offered, request_chars = rescue_messages, rescue_tools, rescue_chars
+                    allowed = {tool["function"]["name"] for tool in offered}
+                    session.implementation_scope_active = True
+                    request_compaction = "preedit-early"
+                    progress("已定位当前方法，提前收敛证据并尝试实施")
+            if request_compaction is None and session.model_usage["total_tokens"] + projected >= token_limit:
                 rescue = _behavior_budget_rescue(session, definitions, messages)
                 rescue_kind = "behavior"
                 if rescue is None:
-                    rescue = _preedit_budget_rescue(session, definitions, messages)
+                    rescue = early_rescue or _preedit_budget_rescue(session, definitions, messages)
                     rescue_kind = "preedit"
                 if rescue is not None:
                     rescue_messages, rescue_tools, rescue_identity = rescue
@@ -1244,7 +1272,8 @@ def _loop(session, messages, definitions, config, progress):
                         session.trace.append({"tool": "context_compaction", "arguments": (
                             {"candidate_sha256": rescue_identity} if rescue_kind == "behavior"
                             else rescue_identity), "ok": True,
-                            "result": {"before_projected_tokens": projected,
+                            "result": {"trigger": "projected-over-cap",
+                                       "before_projected_tokens": projected,
                                        "after_projected_tokens": rescue_projected},
                             "budget_rescue": rescue_kind == "behavior",
                             "preedit_budget_rescue": rescue_kind == "preedit"})
