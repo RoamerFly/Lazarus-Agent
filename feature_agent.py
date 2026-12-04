@@ -1077,13 +1077,20 @@ def _loop(session, messages, definitions, config, progress):
                     batch_workspace = session._workspace
                     batch_token = batch_workspace.begin_tool_batch()
                 path = args.get("path") if isinstance(args, dict) else None
-                if (name == "replace_text" and batch_token is not None and
+                if (name in {"replace_text", "replace_lines"} and batch_token is not None and
                         isinstance(path, str) and
                         args.get("sha256") == batch_original_hashes.get(path)):
-                    current_hash = batch_workspace.refresh_after_batch_edit(
-                        path, args["sha256"], batch_token)
+                    current_hash = (batch_workspace.refresh_after_batch_line_edit(
+                        path, args["sha256"], args.get("start_line"),
+                        args.get("end_line"), batch_token)
+                        if name == "replace_lines" else
+                        batch_workspace.refresh_after_batch_edit(
+                            path, args["sha256"], batch_token))
                     batch_rebase = {"submitted_sha256": args["sha256"],
                                     "applied_sha256": current_hash}
+                    if name == "replace_lines":
+                        batch_rebase["verified_original_line_range"] = [
+                            args["start_line"], args["end_line"]]
                     args = {**args, "sha256": current_hash}
                 progress("调用工具 · " + name)
                 value = (_visible_read_reference(session, messages, args)

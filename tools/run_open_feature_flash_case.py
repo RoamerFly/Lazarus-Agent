@@ -61,8 +61,40 @@ def _steps(rows: object) -> list[dict]:
     return parse_steps({"steps": normalized})
 
 
+def git_provenance(repository: Path, allow_unpushed: bool = False) -> dict:
+    """Freeze a clean commit, optionally ahead of its cached tracking ref.
+
+    This never contacts the remote. Local-frozen mode only accepts commits
+    strictly ahead of the cached upstream, not a behind or divergent branch.
+    """
+    if subprocess.check_output(["git", "status", "--porcelain"], cwd=repository).strip():
+        raise RuntimeError("Commit the frozen case and runner before testing")
+
+    def git(*arguments: str) -> str:
+        return subprocess.check_output(["git", *arguments], cwd=repository,
+                                       text=True, stderr=subprocess.PIPE).strip()
+
+    head = git("rev-parse", "HEAD")
+    upstream_ref = git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    upstream = git("rev-parse", "@{upstream}")
+    tree = git("rev-parse", "HEAD^{tree}")
+    ahead = int(git("rev-list", "--count", f"{upstream}..{head}"))
+    behind = int(git("rev-list", "--count", f"{head}..{upstream}"))
+    if head != upstream:
+        if not allow_unpushed:
+            raise RuntimeError("Push the frozen case and runner before testing")
+        ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", upstream, head],
+                                  cwd=repository, capture_output=True)
+        if ancestor.returncode or behind or ahead < 1:
+            raise RuntimeError("Local-frozen trial requires a strictly ahead branch")
+    return {"git_head": head, "git_upstream": upstream,
+            "git_upstream_ref": upstream_ref, "git_tree": tree,
+            "git_ahead": ahead, "git_behind": behind,
+            "unpublished_local_commit": head != upstream}
+
+
 def preflight(case_path: Path, out: Path, expected_exe: str | None,
-              baseline_path: Path) -> tuple[dict, Path, dict]:
+              baseline_path: Path, allow_unpushed: bool = False) -> tuple[dict, Path, dict]:
     build_root = (ROOT / "build").resolve()
     case_path, out = case_path.resolve(), out.resolve()
     if not case_path.is_file() or not case_path.is_relative_to(ROOT):
@@ -122,16 +154,11 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
     devices = subprocess.run([str(ADB), "devices"], capture_output=True, timeout=15)
     if devices.returncode or devices.stdout.strip() != b"List of devices attached":
         raise RuntimeError("Start with no ADB devices; this trial must own its emulator")
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip():
-        raise RuntimeError("Commit the frozen case and runner before testing")
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    upstream = subprocess.check_output(["git", "rev-parse", "@{upstream}"], cwd=ROOT, text=True).strip()
-    if head != upstream:
-        raise RuntimeError("Push the frozen case and runner before testing")
+    provenance = git_provenance(ROOT, allow_unpushed)
     metadata = {"case_sha256": sha(case_path), "exe_sha256": exe_digest,
                 "baseline_receipt_sha256": sha(baseline_path),
                 "source": case["source"], "source_sha256": case["source_sha256"],
-                "git_head": head,
+                **provenance,
                 "target_api": case["target_api"], "model": case["model"],
                 "request": case["request"],
                 "model_call_cap": case["max_model_calls"],
@@ -174,12 +201,14 @@ def main() -> int:
     parser.add_argument("--expect-exe-sha", help="Frozen packaged EXE SHA-256; required for live trial")
     parser.add_argument("--key-file", type=Path, help="Local Flash key file; never copied to the EXE")
     parser.add_argument("--preflight", action="store_true", help="check all local inputs without reading a key or calling Flash")
+    parser.add_argument("--allow-unpushed", action="store_true",
+                        help="accept a clean committed HEAD strictly ahead of the cached upstream")
     args = parser.parse_args()
     if not args.preflight and (not args.expect_exe_sha or not args.key_file):
         parser.error("Live trial requires --expect-exe-sha and --key-file")
     out = args.out.resolve()
     case, source, metadata = preflight(args.case, out, args.expect_exe_sha,
-                                       args.baseline_receipt)
+                                       args.baseline_receipt, args.allow_unpushed)
     if args.preflight:
         print(json.dumps({"preflight": "passed", **metadata, "model_called": False}, ensure_ascii=False))
         return 0

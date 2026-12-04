@@ -220,6 +220,98 @@ class BatchEditSafetyTests(unittest.TestCase):
             self.workspace.end_tool_batch(token)
         self.assertEqual(self.source.read_text(encoding="utf-8"), "FIRST\nSECOND\nTHIRD\n")
 
+    def test_same_reply_rebases_disjoint_equal_length_line_edits(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            first = self.workspace.replace_lines(self.name, original, 1, 1, "FIRST")
+            with self.assertRaisesRegex(ValueError, "请先读取当前文件"):
+                self.workspace.replace_lines(self.name, original, 3, 3, "THIRD")
+            current = self.workspace.refresh_after_batch_line_edit(
+                self.name, original, 3, 3, token)
+            self.assertEqual(current, first["sha256"])
+            second = self.workspace.replace_lines(self.name, current, 3, 3, "THIRD")
+            self.assertEqual(second["sha256"], digest(self.source.read_bytes()))
+        finally:
+            self.workspace.end_tool_batch(token)
+        self.assertEqual(self.source.read_text(encoding="utf-8"), "FIRST\nsecond\nTHIRD\n")
+
+    def test_same_reply_line_rebase_preserves_crlf(self):
+        self.source.write_bytes(b"first\r\nsecond\r\nthird\r\n")
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_lines(self.name, original, 1, 1, "FIRST")
+            current = self.workspace.refresh_after_batch_line_edit(
+                self.name, original, 3, 3, token)
+            self.workspace.replace_lines(self.name, current, 3, 3, "THIRD")
+        finally:
+            self.workspace.end_tool_batch(token)
+        self.assertEqual(self.source.read_bytes(), b"FIRST\r\nsecond\r\nTHIRD\r\n")
+
+    def test_line_rebase_rejects_shift_and_overlapping_prior_edit(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_lines(self.name, original, 1, 1, "FIRST\ninserted")
+            with self.assertRaisesRegex(ValueError, "影响行号"):
+                self.workspace.refresh_after_batch_line_edit(self.name, original, 3, 3, token)
+        finally:
+            self.workspace.end_tool_batch(token)
+
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_lines(self.name, original, 3, 3, "SECOND")
+            with self.assertRaisesRegex(ValueError, "目标行"):
+                self.workspace.refresh_after_batch_line_edit(self.name, original, 3, 3, token)
+        finally:
+            self.workspace.end_tool_batch(token)
+
+    def test_line_rebase_rejects_external_change_and_later_reply(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_lines(self.name, original, 1, 1, "FIRST")
+            self.source.write_text("external\nsecond\nthird\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "发生变化"):
+                self.workspace.refresh_after_batch_line_edit(self.name, original, 3, 3, token)
+        finally:
+            self.workspace.end_tool_batch(token)
+
+        current = self.workspace.read_text(self.name)["sha256"]
+        old_token = self.workspace.begin_tool_batch()
+        self.workspace.replace_lines(self.name, current, 1, 1, "FIRST")
+        self.workspace.end_tool_batch(old_token)
+        new_token = self.workspace.begin_tool_batch()
+        try:
+            with self.assertRaisesRegex(ValueError, "批次无效"):
+                self.workspace.refresh_after_batch_line_edit(self.name, current, 3, 3, old_token)
+            with self.assertRaisesRegex(ValueError, "没有对应的前序编辑"):
+                self.workspace.refresh_after_batch_line_edit(self.name, current, 3, 3, new_token)
+        finally:
+            self.workspace.end_tool_batch(new_token)
+
+    def test_line_rebase_after_text_edit_requires_stable_coordinates(self):
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_text(self.name, original, "first", "FIRST")
+            current = self.workspace.refresh_after_batch_line_edit(
+                self.name, original, 3, 3, token)
+            self.workspace.replace_lines(self.name, current, 3, 3, "THIRD")
+        finally:
+            self.workspace.end_tool_batch(token)
+
+        original = self.workspace.read_text(self.name)["sha256"]
+        token = self.workspace.begin_tool_batch()
+        try:
+            self.workspace.replace_text(self.name, original, "FIRST\nsecond", "first\nSECOND")
+            with self.assertRaisesRegex(ValueError, "影响行号"):
+                self.workspace.refresh_after_batch_line_edit(self.name, original, 3, 3, token)
+        finally:
+            self.workspace.end_tool_batch(token)
+
     def test_external_change_after_own_write_is_not_rebased(self):
         original = self.workspace.read_text(self.name)["sha256"]
         token = self.workspace.begin_tool_batch()

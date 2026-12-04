@@ -63,7 +63,8 @@ def _failed_steps(report: dict, steps: list[dict], expected_sha: str) -> list[tu
     return failed
 
 
-def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
+def preflight(feedback_path: Path, out: Path,
+              allow_unpushed: bool = False) -> tuple[dict, dict, dict, dict]:
     feedback_path = feedback_path.resolve()
     feedback = json.loads(feedback_path.read_text(encoding="utf-8"))
     required = {"schema", "case", "case_sha256", "first_round", "baseline_receipt",
@@ -97,7 +98,8 @@ def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
     baseline_path = _repository_file(feedback["baseline_receipt"])
     if sha(baseline_path) != first.get("baseline_receipt_sha256"):
         raise ValueError("Frozen original-APK baseline receipt hash changed")
-    case, source, base = first_preflight(case_path, out, first.get("exe_sha256"), baseline_path)
+    case, source, base = first_preflight(case_path, out, first.get("exe_sha256"),
+                                         baseline_path, allow_unpushed)
     if (first.get("case_sha256") != feedback["case_sha256"] or
             first.get("source_sha256") != case["source_sha256"] or
             first.get("target_api") != case["target_api"] or
@@ -176,7 +178,9 @@ def preflight(feedback_path: Path, out: Path) -> tuple[dict, dict, dict, dict]:
                 "model": feedback["model"],
                 "additional_call_cap": feedback["additional_call_cap"],
                 "additional_token_threshold": feedback["additional_token_threshold"],
-                "git_head": base["git_head"]}
+                **{name: base[name] for name in
+                   ("git_head", "git_upstream", "git_upstream_ref", "git_tree",
+                    "git_ahead", "git_behind", "unpublished_local_commit")}}
     return feedback, case, metadata, {"prior": prior, "job_dir": job_dir,
                                       "image": image, "runtime": runtime,
                                       "source": source, "steps": base["steps"]}
@@ -188,11 +192,13 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--key-file", type=Path)
     parser.add_argument("--preflight", action="store_true", help="validate frozen evidence without reading a key or calling Flash")
+    parser.add_argument("--allow-unpushed", action="store_true",
+                        help="accept a clean committed HEAD strictly ahead of the cached upstream")
     args = parser.parse_args()
     if not args.preflight and not args.key_file:
         parser.error("Live continuation requires --key-file")
     out = args.out.resolve()
-    feedback, case, metadata, inputs = preflight(args.feedback, out)
+    feedback, case, metadata, inputs = preflight(args.feedback, out, args.allow_unpushed)
     if args.preflight:
         print(json.dumps({"preflight": "passed", **metadata, "model_called": False}, ensure_ascii=False))
         return 0

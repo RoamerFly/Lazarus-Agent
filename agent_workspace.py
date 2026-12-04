@@ -77,6 +77,33 @@ class Workspace:
         self.read_hashes[path] = current
         return current
 
+    def refresh_after_batch_line_edit(self, path, original_sha256, start_line, end_line, token):
+        """Rebase line numbers only when this batch left their original range intact."""
+        if token is None or token != self._tool_batch_token:
+            raise ValueError("工具调用批次无效")
+        if not self.editable(path):
+            raise ValueError("该文件不属于可编辑的 APK 代码或资源")
+        write = self._tool_batch_writes.get(path)
+        if (write is None or not isinstance(original_sha256, str) or
+                original_sha256 != write["original_sha256"]):
+            raise ValueError("本批次没有对应的前序编辑，请先读取当前文件")
+        raw, text = self._text(path)
+        current = digest(raw)
+        if current != write["current_sha256"]:
+            raise ValueError("文件在本批次编辑后发生变化，请重新读取当前文件")
+        original_lines = write["original_bytes"].decode("utf-8").splitlines(keepends=True)
+        current_lines = text.splitlines(keepends=True)
+        if (type(start_line) is not int or type(end_line) is not int or
+                not 1 <= start_line <= end_line <= len(original_lines) or
+                end_line - start_line >= 180):
+            raise ValueError("替换范围无效")
+        if (not write["line_coordinates_stable"] or
+                len(current_lines) != len(original_lines) or
+                current_lines[start_line-1:end_line] != original_lines[start_line-1:end_line]):
+            raise ValueError("本批次前序编辑影响行号或目标行，请重新读取当前文件")
+        self.read_hashes[path] = current
+        return current
+
     def path(self, name):
         if (not isinstance(name, str) or not name or len(name) > 400 or
                 "\\" in name or ":" in name or "\0" in name):
@@ -591,7 +618,10 @@ class Workspace:
         new = new.replace("\r\n", "\n").replace("\n", newline)
         if text.count(old) != 1:
             raise ValueError("原文必须唯一匹配，请补充上下文后重试")
-        return self._write(path, raw, text.replace(old, new, 1))
+        line_breaks = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+        safe_lines = not any(char in old or char in new for char in line_breaks)
+        return self._write(path, raw, text.replace(old, new, 1),
+                           line_coordinates_stable=safe_lines)
 
     def replace_lines(self, path, sha256, start_line, end_line, content):
         if not self.editable(path) or not isinstance(content, str) or "\0" in content:
@@ -610,9 +640,11 @@ class Workspace:
         updated = content.replace("\r\n", "\n").rstrip("\n").replace("\n", newline)
         if updated and lines[end_line-1].endswith("\n"):
             updated += newline
-        return self._write(path, raw, "".join(lines[:start_line-1]) + updated + "".join(lines[end_line:]))
+        new_text = "".join(lines[:start_line-1]) + updated + "".join(lines[end_line:])
+        return self._write(path, raw, new_text,
+                           line_coordinates_stable=len(lines) == len(new_text.splitlines(keepends=True)))
 
-    def _write(self, path, raw, text):
+    def _write(self, path, raw, text, *, line_coordinates_stable=False):
         updated = text.encode("utf-8")
         if updated == raw:
             raise ValueError("替换后内容没有变化")
@@ -626,9 +658,15 @@ class Workspace:
         self.read_hashes.pop(path, None)
         if self._tool_batch_token is not None:
             previous = self._tool_batch_writes.get(path)
+            stable = (line_coordinates_stable and
+                      len(raw.decode("utf-8").splitlines(keepends=True)) ==
+                      len(text.splitlines(keepends=True)))
             self._tool_batch_writes[path] = {
                 "original_sha256": previous["original_sha256"] if previous else digest(raw),
                 "current_sha256": digest(updated),
+                "original_bytes": previous["original_bytes"] if previous else raw,
+                "line_coordinates_stable":
+                    previous["line_coordinates_stable"] and stable if previous else stable,
             }
         return {"path": path, "sha256": digest(updated), "revision": self.revision}
 

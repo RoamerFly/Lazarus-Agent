@@ -2146,6 +2146,49 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(session.trace[1]["arguments"]["sha256"],
                          session.trace[0]["result"]["sha256"])
 
+    def test_same_reply_line_edits_keep_submitted_hash_and_verified_range(self):
+        name = "AndroidManifest.xml"
+        source = self.root / name
+        source.write_text("<manifest>\n  <first/>\n  <second/>\n</manifest>\n", encoding="utf-8")
+        original = self.ws.read_text(name)["sha256"]
+        session = Session(self.root, Path("source.apk"), self.root / "candidate.apk",
+                          Path("tools"), 36, {}, lambda _: None, None)
+        session.workspace.read_text(name)
+        replies = [
+            [("replace_lines", {"path": name, "sha256": original,
+                                 "start_line": 2, "end_line": 2, "content": "  <FIRST/>"}),
+             ("replace_lines", {"path": name, "sha256": original,
+                                 "start_line": 3, "end_line": 3, "content": "  <SECOND/>"})],
+            [("finish", {"outcome": "analysis", "summary": "done"})],
+        ]
+        seen = []
+
+        def model(_url, _payload, _key, **_kwargs):
+            index = len(seen)
+            seen.append(index)
+            return {"role": "assistant", "content": "", "tool_calls": [
+                {"id": f"{index}-{position}", "function": {
+                    "name": tool, "arguments": json.dumps(arguments)}}
+                for position, (tool, arguments) in enumerate(replies[index])]}
+
+        with patch("feature_agent._request", side_effect=model):
+            _loop(session, [{"role": "system", "content": "rules"},
+                            {"role": "user", "content": "change behavior"}],
+                  tool_definitions(False),
+                  {"url": "http://local", "model": "stub", "key": ""}, lambda _: None)
+        self.assertTrue(all(row["ok"] for row in session.trace))
+        self.assertEqual(source.read_text(encoding="utf-8"),
+                         "<manifest>\n  <FIRST/>\n  <SECOND/>\n</manifest>\n")
+        second = session.trace[1]
+        self.assertEqual(second["submitted_arguments"]["sha256"], original)
+        self.assertEqual(second["same_batch_rebase"], {
+            "submitted_sha256": original,
+            "applied_sha256": session.trace[0]["result"]["sha256"],
+            "verified_original_line_range": [3, 3],
+        })
+        self.assertEqual(second["arguments"]["sha256"],
+                         session.trace[0]["result"]["sha256"])
+
     def test_later_reply_cannot_reuse_prior_edit_hash(self):
         name = "AndroidManifest.xml"
         original = self.ws.read_text(name)["sha256"]
