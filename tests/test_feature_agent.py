@@ -441,14 +441,25 @@ class WorkspaceTests(unittest.TestCase):
                          36, "source", "增加任意功能",
                          {"url": "http://local", "model": "test-model", "key": ""}, lambda _: None)
         self.assertEqual(calls, ["read_text", "replace_text"])
-        self.assertEqual(result["outcome"], "candidate")
+        self.assertEqual(result["outcome"], "needs_input")
         self.assertEqual(result["completion_mode"], "automatic-draft")
-        self.assertIn("待验证候选", result["summary"])
+        self.assertIn("待验证草稿", result["summary"])
+        self.assertTrue(result["draft"])
         self.assertEqual(result["sha256"], digest(b"signed"))
         self.assertEqual(result["build_count"], 1)
         self.assertIsNone(result["verification"])
-        trace = json.loads((self.root / "draft-out/agent-trace.json").read_text(encoding="utf-8"))
+        trace_path = self.root / "draft-out/agent-trace.json"
+        trace = json.loads(trace_path.read_text(encoding="utf-8"))
+        self.assertEqual(trace["outcome"]["outcome"], "needs_input")
         self.assertTrue(trace["tools"][-1]["automatic_draft"])
+        self.assertTrue(resumable_trace(trace_path, "source"))
+        (self.root / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+        resumed = Session(self.root, Path("input.apk"), self.root / "resumed.apk",
+                          Path("tools"), 36, facts, lambda _: None, None)
+        with resumed.stack:
+            self.assertEqual(len(_resume_draft(resumed, trace_path, "source")), 1)
+            self.assertEqual((self.root / "AndroidManifest.xml").read_text(encoding="utf-8"),
+                             "<modified/>")
 
     def test_needs_input_preserves_current_signed_build_as_draft(self):
         facts = {"sha256": "source", "package": "example", "min_sdk": 2, "target_sdk": 24}

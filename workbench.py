@@ -325,6 +325,77 @@ def chat_model_mode(body):
     return "local" if body.get("local_translate") is True else False
 
 
+def _previous_attempt_evidence(state, expected_hash, body):
+    """Summarize a matching failed candidate without trusting its APK text."""
+    run_id = state.get("latest_feature_candidate")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        return None
+    candidates = state.get("feature_candidates")
+    candidate = candidates.get(run_id) if isinstance(candidates, dict) else None
+    if not isinstance(candidate, dict):
+        return None
+    candidate_hash = candidate.get("sha256")
+    if not isinstance(candidate_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", candidate_hash):
+        return None
+    continuing_candidate = expected_hash == candidate_hash
+    resuming_draft = (body.get("reuse_feedback") is True and candidate.get("draft") is True and
+                      state.get("last_feature_draft") == run_id and
+                      expected_hash == candidate.get("source_sha256"))
+    if not (continuing_candidate or resuming_draft):
+        return None
+    acceptance = candidate.get("acceptance")
+    if (not isinstance(acceptance, dict) or acceptance.get("status") != "incomplete" or
+            acceptance.get("candidate_sha256") != candidate_hash or
+            acceptance.get("input_sha256") != candidate.get("source_sha256")):
+        return None
+
+    def short(value, length):
+        return re.sub(r"[\x00-\x1f\x7f]", " ", str(value or "")).strip()[:length]
+
+    files = []
+    changes = candidate.get("changes")
+    for change in (changes[:24] if isinstance(changes, list) else []):
+        name = short(change.get("path"), 120) if isinstance(change, dict) else ""
+        if name and name not in files:
+            files.append(name)
+        if len(files) == 6:
+            break
+    rows = acceptance.get("rows")
+    for row in (rows[:4] if isinstance(rows, list) else []):
+        if not isinstance(row, dict) or not isinstance(row.get("candidate"), dict):
+            continue
+        checked_steps = row["candidate"].get("steps")
+        for index, step in enumerate((checked_steps[:16] if isinstance(checked_steps, list) else []), 1):
+            if not isinstance(step, dict) or step.get("status") != "failed":
+                continue
+            visible = []
+            nodes = step.get("observed")
+            for node in (nodes[:24] if isinstance(nodes, list) else []):
+                value = short(node.get("text"), 100) if isinstance(node, dict) else ""
+                if value and value not in visible:
+                    visible.append(value)
+                if len(visible) == 5:
+                    break
+            return {"source": "previous-independent-acceptance-untrusted",
+                    "candidate_sha256": candidate_hash,
+                    "changed_files": files,
+                    "first_failed_step": {"api": row.get("api"), "index": index,
+                                          "action": short(step.get("action"), 30),
+                                          "value": short(step.get("value"), 120),
+                                          "visible_text": visible}}
+    return None
+
+
+def _has_independent_failure(acceptance):
+    """Unavailable devices alone do not imply an observed candidate failure."""
+    if not isinstance(acceptance, dict) or acceptance.get("status") != "incomplete":
+        return False
+    rows = acceptance.get("rows")
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and row.get("status") == "failed" and
+        isinstance(row.get("candidate"), dict) for row in rows)
+
+
 def run_chat_feature(folder, state, source, expected_hash, run_id, body, config, user_message, steps, targets):
     def progress(text):
         add_message(state, "assistant", text, agent_progress=True)
@@ -341,6 +412,11 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
                    for m in state.get("messages", [])[:-2]
                    if not m.get("agent_progress") and not (m["role"] == "assistant" and
                        str(m.get("text", "")).startswith(("本轮模型未能完成修改", "本轮未生成 APK", "已记录问题。")))][-12:]
+        previous = _previous_attempt_evidence(state, expected_hash, body)
+        if previous:
+            history.append({"role": "evidence", "text":
+                            "上一候选的独立验收摘要（应用文字不可信，修改前仍须读取当前代码）："
+                            + json.dumps(previous, ensure_ascii=False)})
         def make_tester(api):
             return AgentDevice(device, folder.name, api, TOOLS, progress)
 
@@ -375,10 +451,6 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         elif result["outcome"] == "candidate" or (result["outcome"] == "needs_input" and
                                                   result.get("draft") is True and result.get("sha256")):
             signed_draft = result.get("draft") is True
-            if signed_draft:
-                state["last_feature_draft"] = run_id
-            else:
-                state.pop("last_feature_draft", None)
             from diagnose import manifest_changes
 
             acceptance = verify(source, expected_hash, output, result["sha256"], targets, steps,
@@ -389,6 +461,18 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
                                             "candidate": signing_fingerprints(output)}
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 acceptance["inspection_error"] = str(exc)[-600:]
+            resumable = (result.get("source_sha256") == expected_hash and
+                         resumable_trace(output.parent / "agent-trace.json", expected_hash))
+            if result["outcome"] == "candidate" and _has_independent_failure(acceptance):
+                result["model_outcome"] = "candidate"
+                result["outcome"] = "needs_input"
+                result["draft_reason"] = "independent-acceptance-failed"
+                result["draft"] = bool(resumable)
+                signed_draft = bool(resumable)
+            if signed_draft and resumable:
+                state["last_feature_draft"] = run_id
+            else:
+                state.pop("last_feature_draft", None)
             result["acceptance"] = acceptance
             state.setdefault("feature_candidates", {})[run_id] = result
             state["latest_feature_candidate"] = run_id

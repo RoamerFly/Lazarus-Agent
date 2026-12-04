@@ -753,13 +753,13 @@ def _automatic_draft_candidate(session, config, progress, reason):
         if not checkpoint["ok"]:
             progress("预算收尾回编失败，保留可继续修复的草稿记录")
             return False
-    summary = (f"{reason}。已自动回编并校验当前修改，生成待验证候选；"
-               "模型尚未确认需求已完成，具体行为以独立验收和用户复测为准。")
-    result = session.finish("candidate", summary)
+    summary = (f"{reason}。已自动回编并校验当前修改，生成可下载的待验证草稿；"
+               "模型尚未确认需求已完成，具体行为以独立验收和用户复测为准，可继续反馈修复。")
+    result = session.finish("needs_input", summary)
     session.completion_mode = "automatic-draft"
-    session.trace.append({"tool": "finish", "arguments": {"outcome": "candidate", "summary": summary},
+    session.trace.append({"tool": "finish", "arguments": {"outcome": "needs_input", "summary": summary},
                           "ok": True, "result": result, "automatic_draft": True})
-    progress("已生成自动回编的待验证候选")
+    progress("已生成自动回编的待验证草稿")
     return True
 
 
