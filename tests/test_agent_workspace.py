@@ -41,6 +41,51 @@ class TextReferenceTests(unittest.TestCase):
         self.assertIn("静态候选", result["interpretation"])
         self.assertNotIn("click_handler", candidate)
 
+    def test_label_reference_suggests_bounded_same_class_listener_methods(self):
+        self.write("res/values/public.xml", '<resources><public type="string" '
+                   'name="action" id="0x7f010000" /></resources>')
+        self.write("res/values/strings.xml", '<resources><string name="action">Open record</string></resources>')
+        source = self.write("smali/example/Screen.smali", ".class public Lexample/Screen;\n"
+            ".method public onCreate()V\n"
+            "    const v0, 0x7f010000\n"
+            "    invoke-virtual {v1, v0}, Landroid/widget/Button;->setText(I)V\n"
+            "    invoke-virtual {v1, v2}, Landroid/widget/Button;->setOnClickListener(Landroid/view/View$OnClickListener;)V\n"
+            ".end method\n"
+            ".method private synthetic lambda$onCreate$0(Landroid/view/View;)V\n"
+            "    add-int/lit8 v0, v0, 0x1\n"
+            "    return-void\n.end method\n"
+            ".method private synthetic lambda$onCreate$1(Landroid/view/View;)V\n"
+            "    sub-int/lit8 v0, v0, 0x1\n"
+            "    return-void\n.end method\n")
+        self.write("smali/other/Unrelated.smali", ".method public onClick(Landroid/view/View;)V\n"
+                   "    return-void\n.end method\n")
+        result = self.workspace.trace_text_reference("Open record")
+        self.assertEqual(len(result["event_hints"]), 1)
+        hint = result["event_hints"][0]
+        self.assertEqual(hint["path"], "smali/example/Screen.smali")
+        self.assertEqual(hint["sha256"], digest(source.read_bytes()))
+        self.assertEqual(hint["reference_methods"], ["onCreate()V"])
+        self.assertEqual(hint["listener_registrations"], ["setOnClickListener"])
+        self.assertEqual([row["signature"] for row in hint["handler_candidates"]],
+                         ["lambda$onCreate$0(Landroid/view/View;)V",
+                          "lambda$onCreate$1(Landroid/view/View;)V"])
+        self.assertIn("add-int", hint["handler_candidates"][0]["body_preview"])
+        self.assertIn("sub-int", hint["handler_candidates"][1]["body_preview"])
+        self.assertIn("不能证明", hint["interpretation"])
+        self.assertEqual(self.workspace.read_hashes, {})
+
+    def test_unrelated_same_class_lambda_without_listener_is_not_suggested(self):
+        self.write("res/values/public.xml", '<resources><public type="string" '
+                   'name="action" id="0x7f010000" /></resources>')
+        self.write("res/values/strings.xml", '<resources><string name="action">Open record</string></resources>')
+        self.write("smali/example/Screen.smali", ".method public onCreate()V\n"
+                   "    const v0, 0x7f010000\n.end method\n"
+                   ".method private synthetic lambda$onCreate$0()V\n"
+                   "    return-void\n.end method\n")
+        hint = self.workspace.trace_text_reference("Open record")["event_hints"][0]
+        self.assertEqual(hint["listener_registrations"], [])
+        self.assertEqual(hint["handler_candidates"], [])
+
     def test_inline_smali_and_asset_text_without_resource(self):
         self.write("smali/example/Screen.smali", ".method public show()V\n"
                    '    const-string v0, "Open archived record"\n.end method\n')

@@ -88,8 +88,11 @@ try {
     # A native handle can precede the asynchronous WebView2 controller. Let it
     # initialize before closing the window or the host records E_ABORT.
     Start-Sleep -Seconds 8
-    $webviewProcessObserved = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) }).Count -gt 0
+    for ($probe = 0; $probe -lt 12 -and -not $webviewProcessObserved; $probe++) {
+        $webviewProcessObserved = @(Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($storagePath) }).Count -gt 0
+        if (-not $webviewProcessObserved) { Start-Sleep -Seconds 1 }
+    }
 } catch {
     $failure = $_.Exception.Message
 } finally {

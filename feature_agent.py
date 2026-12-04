@@ -117,14 +117,18 @@ IMPLEMENTATION_TOOL_NAMES = {"read_text", "read_method", "list_methods", "replac
 IMPLEMENTATION_EXPAND_SCOPE_TOOL = _tool(
     "expand_scope", "当前证据不足以实施需求时，说明具体缺失的信息并恢复完整工具集",
     {"reason": STRING})
+NAVIGATION_TOOL_NAMES = {"trace_text_reference", "read_text", "list_methods", "read_method",
+                         "replace_text", "replace_lines", "create_text_file", "restore_file",
+                         "build_apk", "localize_resources", "finish"}
 
 
 PROMPT = """你是 APK 修复与功能改造 Agent。分析任意用户需求，自己决定需要的证据和工具步骤。
-通过文件列表、全文搜索、分段读取理解 APK 的 manifest、资源、smali 和 assets，再选择修改。
+通过当前可用工具读取 APK 的 manifest、资源、smali 和 assets，再选择修改。
 需求没有预设类别。可以设计并实现当前需求需要的代码和资源改动，不局限于已有功能示例。
 先理解相关代码路径及调用关系，准确修改，不要用无关的外观改动替代用户要求的行为。
 局部需求优先按文件搜索和 list_methods、read_method 定位。read_text 的 smali 方法索引和片段所属方法可用于跳转；不要通读整个类或重复搜索已知文件。获得足够证据后尽快修改并构建来验证假设。
 界面文字可用 trace_text_reference 追到资源及代码静态引用；它只是定位线索，须读取相关方法并核对事件回调，不能用新增提示文字代替用户要求的行为修改。
+若已提供静态代码候选，先读取候选方法与同类方法索引；证据不足时说明缺失线索并调用 expand_scope，恢复完整检索。
 用户给出 Java 异常栈中的类名、方法和行号时，优先核对预定位代码或用 read_stack_frame 查看，不要重复全文检索。
 如果已恢复草稿且异常栈定位到当前代码，先处理直接导致崩溃的调用，尽快构建并测试；其他问题根据新测试再改，避免反复搜索已定位的类。
 replace_text 的 old 必须来自 read_text 返回的原文件内容，去掉显示用的行号前缀。
@@ -190,6 +194,8 @@ class Session:
         self.prechecks = {}
         self.implementation_scope_active = False
         self.implementation_scope_expanded = False
+        self.navigation_scope_active = False
+        self.navigation_scope_expanded = False
 
     def observe_model_usage(self, usage, model, fingerprint):
         identity = {"model": str(model)[:120], "fingerprint": str(fingerprint)[:120] if fingerprint else None}
@@ -219,10 +225,11 @@ class Session:
                     raise ValueError("请说明为何需要扩大崩溃诊断范围")
                 self.scope_expanded = True
             else:
-                if (not self.implementation_scope_active or
+                if (not (self.implementation_scope_active or self.navigation_scope_active) or
                         not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500):
                     raise ValueError("请说明当前证据缺少什么，才能恢复完整工具集")
                 self.implementation_scope_expanded = True
+                self.navigation_scope_expanded = True
             return {"scope": "full-apk", "reason": reason.strip()}
         if name == "search_error" and set(args) == {"query"} and self.lookup:
             if self.lookup_count >= 2:
@@ -456,6 +463,14 @@ def run(source, output, tools, api, expected_hash, request, config, progress, *,
                 references = _text_reference_evidence(session)
                 if references:
                     input_evidence["ui_text_references"] = references
+                    session.navigation_scope_active = (not feedback_image and not runtime_context and any(
+                        row.get("method") and row.get("path", "").endswith(".smali")
+                        for match in references.get("matches", [])
+                        for row in match.get("code_candidates", [])))
+                    if session.navigation_scope_active:
+                        input_evidence["navigation_scope"] = (
+                            "已找到静态方法候选；先用精确方法工具核对事件路径。"
+                            "若证据不足，可用 expand_scope 说明原因并恢复完整检索。")
                     messages[1] = {"role": "user", "content": user_content(
                         json.dumps(input_evidence, ensure_ascii=False), feedback_image, config)}
             try:
@@ -564,6 +579,7 @@ def _text_reference_evidence(session):
             break
     evidence = []
     second_label_skipped = False
+    seen_handlers = set()
     for index, label in enumerate(labels):
         args = {"query": label}
         try:
@@ -584,9 +600,36 @@ def _text_reference_evidence(session):
         candidates = [{key: row.get(key) for key in ("kind", "path", "line", "method", "resource")
                        if row.get(key) is not None}
                       for row in prioritized[:5]]
-        if matches or candidates:
+        handler_hints = []
+        for hint in (result.get("event_hints") or [])[:1]:
+            path = hint.get("path")
+            if not isinstance(path, str) or not path.endswith(".smali"):
+                continue
+            methods = []
+            for row in hint.get("handler_candidates", []):
+                signature = row.get("signature")
+                if not isinstance(signature, str) or (path, signature) in seen_handlers:
+                    continue
+                seen_handlers.add((path, signature))
+                body = row.get("body_preview")
+                methods.append({"signature": signature[:250],
+                                "start_line": row.get("start_line"),
+                                "end_line": row.get("end_line"),
+                                "body_preview": body[:700] if isinstance(body, str) else "",
+                                "truncated": bool(row.get("truncated") or
+                                                  isinstance(body, str) and len(body) > 700)})
+                if len(methods) == 2:
+                    break
+            if methods or hint.get("listener_registrations"):
+                handler_hints.append({"path": path,
+                                      "reference_methods": hint.get("reference_methods", [])[:2],
+                                      "listener_registrations": hint.get("listener_registrations", [])[:2],
+                                      "handler_candidates": methods,
+                                      "interpretation": "同类静态回调候选；编辑前须用 read_method 核对完整方法。"})
+        if matches or candidates or handler_hints:
             evidence.append({"text": label, "resources": matches,
                              "code_candidates": candidates,
+                             "event_hints": handler_hints,
                              "next_offset": 5 if len(page) > 5 else result.get("next_offset"),
                              "additional_candidates_on_page": max(0, len(page) - 5),
                              "scan_limited": result.get("scan_limited", False)})
@@ -652,6 +695,7 @@ def _loop(session, messages, definitions, config, progress):
                        if session.focused_stack and session.build_count == 0 else model_cap)
         if (not session.focused_stack and
                 not session.implementation_scope_active and
+                not session.navigation_scope_expanded and
                 session.model_usage["total_tokens"] >= min(token_limit * 2 // 5, 25_000) and
                 session.build_count == 0 and session._workspace is not None and
                 session._workspace.revision == 0 and not session.changes()):
@@ -678,7 +722,12 @@ def _loop(session, messages, definitions, config, progress):
                    + [IMPLEMENTATION_EXPAND_SCOPE_TOOL]) if (
                        session.implementation_scope_active and
                        not session.implementation_scope_expanded and
-                        session.build_count == 0 and session._workspace is not None) else definitions
+                        session.build_count == 0 and session._workspace is not None) else (
+                   [tool for tool in definitions if tool["function"]["name"] in NAVIGATION_TOOL_NAMES]
+                   + [IMPLEMENTATION_EXPAND_SCOPE_TOOL]) if (
+                       session.navigation_scope_active and
+                       not session.navigation_scope_expanded and
+                       session.build_count == 0 and session._workspace is not None) else definitions
         built_current = (session.artifact is not None and session._workspace is not None and
                          session.built_revision == session._workspace.revision)
         installed_current = (built_current and session.device_report is not None and

@@ -15,6 +15,9 @@ MAX_REFERENCE_BYTES = 64 * 1024 * 1024
 MAX_REFERENCE_RESOURCES = 16
 REFERENCE_PAGE_SIZE = 12
 MAX_REFERENCE_OFFSET = 200
+MAX_REFERENCE_HANDLER_CLASSES = 2
+MAX_REFERENCE_HANDLER_METHODS = 3
+MAX_REFERENCE_HANDLER_PREVIEW = 1500
 TEXT_SUFFIXES = {".xml", ".smali", ".json", ".txt", ".csv", ".properties",
                  ".yml", ".yaml", ".js", ".html", ".css", ".ini", ".cfg", ".lua"}
 
@@ -294,6 +297,7 @@ class Workspace:
                                  r")(?![0-9a-fA-F])", re.I) if ids else None)
         buckets = {"resource_id": [], "resource_symbol": [], "inline_text": []}
         max_store = MAX_REFERENCE_OFFSET + REFERENCE_PAGE_SIZE + 1
+        related_sources = {}
 
         def add(kind, name, sha, lines, number, method, reference=None):
             nonlocal result_limited
@@ -322,6 +326,7 @@ class Workspace:
                 sha = digest(raw)
                 lines = text.splitlines()
                 method = None
+                found_in_method = False
                 for number, line in enumerate(lines, 1):
                     if name.endswith(".smali"):
                         if line.startswith(".method "):
@@ -333,11 +338,14 @@ class Workspace:
                             if match:
                                 add("resource_id", name, sha, lines, number, method,
                                     ids[match[0].lower()])
+                                found_in_method = found_in_method or method is not None
                         for symbol, reference in symbols.items():
                             if symbol in line:
                                 add("resource_symbol", name, sha, lines, number, method, reference)
+                                found_in_method = found_in_method or method is not None
                         if "const-string" in line and needle in line.casefold():
                             add("inline_text", name, sha, lines, number, method)
+                            found_in_method = found_in_method or method is not None
                     else:
                         for row in resources:
                             token = f'@{row["type"]}/{row["name"]}'
@@ -346,9 +354,12 @@ class Workspace:
                                     f'{row["type"]}/{row["name"]}')
                         if needle in re.sub(r"\s+", " ", line).casefold():
                             add("inline_text", name, sha, lines, number, None)
+                if found_in_method and len(related_sources) < MAX_REFERENCE_HANDLER_CLASSES:
+                    related_sources[name] = (sha, lines, text)
 
         candidates = [row for kind in buckets for row in buckets[kind]]
         page = candidates[offset:offset + REFERENCE_PAGE_SIZE]
+        event_hints = self._event_hints_for_references(page, related_sources)
         next_offset = (offset + REFERENCE_PAGE_SIZE
                        if len(candidates) > offset + REFERENCE_PAGE_SIZE and
                        offset + REFERENCE_PAGE_SIZE <= MAX_REFERENCE_OFFSET else None)
@@ -356,12 +367,75 @@ class Workspace:
             result_limited = True
         return {"query": query, "resource_matches": resources,
                 "candidates": page,
+                "event_hints": event_hints,
                 "next_offset": next_offset,
                 "scan_limited": scan_limited or resource_limited or result_limited,
                 "resource_limited": resource_limited,
                 "files_scanned": scanned, "bytes_scanned": bytes_scanned,
                 "files_skipped": skipped_unsafe,
-                "interpretation": "静态候选引用；不能据此断定点击处理器或运行效果。"}
+                "interpretation": "静态候选引用和同类回调线索；不能据此断定点击处理器或运行效果。"}
+
+    @classmethod
+    def _event_hints_for_references(cls, page, sources):
+        """Suggest same-class listener callbacks without asserting a binding."""
+        hints = []
+        for name in dict.fromkeys(row["path"] for row in page
+                                  if row.get("method") and row["path"] in sources):
+            sha, lines, text = sources[name]
+            try:
+                methods = cls._smali_methods(text)
+            except ValueError:
+                continue
+            reference_methods = list(dict.fromkeys(row["method"] for row in page
+                                                  if row["path"] == name and row.get("method")))[:3]
+            registrations = []
+            for method in methods:
+                if method["signature"] not in reference_methods:
+                    continue
+                body = "\n".join(lines[method["start_line"]-1:method["end_line"]])
+                for listener in re.findall(r"->((?:set|add)On[A-Za-z0-9_$]*Listener)\(", body):
+                    if listener not in registrations:
+                        registrations.append(listener)
+                    if len(registrations) >= 4:
+                        break
+            origins = {signature.split("(", 1)[0] for signature in reference_methods}
+
+            def rank(method):
+                name_part = method["signature"].split("(", 1)[0]
+                if any(name_part.startswith("lambda$" + origin + "$") for origin in origins):
+                    return 0
+                if re.fullmatch(r"on[A-Za-z0-9_$]*(?:Click|Touch|Changed|Selected|ItemClick|Action)", name_part):
+                    return 1
+                if "lambda$" in name_part:
+                    return 2
+                return 3
+
+            ranked = sorted((method for method in methods if rank(method) < 3),
+                            key=lambda method: (rank(method), method["start_line"]))
+            if not registrations:
+                # A visible string may be in a static label or a rendering
+                # method; callbacks elsewhere in the class are too weak a hint.
+                ranked = [method for method in ranked
+                          if method["signature"] in reference_methods]
+            chosen = ranked[:MAX_REFERENCE_HANDLER_METHODS]
+            previews = []
+            for method in chosen:
+                body = "\n".join(f"{number}: {lines[number - 1]}"
+                                 for number in range(method["start_line"], method["end_line"] + 1))
+                previews.append({"signature": method["signature"],
+                                 "start_line": method["start_line"],
+                                 "end_line": method["end_line"],
+                                 "sha256": sha,
+                                 "body_preview": body[:MAX_REFERENCE_HANDLER_PREVIEW],
+                                 "truncated": len(body) > MAX_REFERENCE_HANDLER_PREVIEW})
+            hints.append({"path": name, "sha256": sha,
+                          "reference_methods": reference_methods,
+                          "listener_registrations": registrations,
+                          "handler_candidates": previews,
+                          "interpretation": "同一 smali 类中的静态回调候选；不能证明与该控件绑定，编辑前须读取完整方法。"})
+            if len(hints) >= MAX_REFERENCE_HANDLER_CLASSES:
+                break
+        return hints
 
     @staticmethod
     def _smali_methods(text):
