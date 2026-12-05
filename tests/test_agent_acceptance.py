@@ -219,3 +219,14 @@ class AcceptanceTests(unittest.TestCase):
             self.assertEqual(passed["rows"][0]["comparison"], "baseline-check-failed")
             passed["rows"][0]["candidate"]["device"]["installed_sha256"] = baseline_digest
             self.assertFalse(verified_for(passed, digest))
+
+    def test_malformed_success_report_does_not_pass_download_gate(self):
+        sha = "a" * 64
+        self.assertFalse(verified_for({"status": "behavior-verified",
+                                       "candidate_sha256": None}, None))
+        self.assertFalse(verified_for({"status": "behavior-verified",
+                                       "candidate_sha256": sha}, sha))
+        self.assertFalse(verified_for({"status": "behavior-verified",
+                                       "candidate_sha256": sha,
+                                       "targets": [36], "steps": [{}],
+                                       "rows": [{"api": 36, "status": "behavior-verified"}]}, sha))

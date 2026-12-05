@@ -19,7 +19,9 @@
     }
     const candidate=job.feature_candidates?.[job.latest_feature_candidate];
     const acceptance=candidate?.acceptance?.status;
-    if(acceptance==="behavior-verified")return {tone:"success",title:"功能验证通过",detail:"通过了本次声明的验收步骤，其他功能仍需真机确认。",preview:true};
+    const verified=acceptance==="behavior-verified"&&candidate?.independent_verified===true;
+    if(verified)return {tone:"success",title:"功能验证通过",detail:"通过了本次声明的验收步骤，其他功能仍需真机确认。",preview:true};
+    if(acceptance==="behavior-verified")return {tone:"error",title:"验收报告校验未通过",detail:"报告未满足完整步骤与安装哈希校验，请重新验证。",preview:false};
     if(acceptance==="launch-verified")return {tone:"success",title:"安装、启动通过",detail:"功能尚未通过完整验收。",preview:true};
     if(acceptance==="failed"||acceptance==="incomplete")return {tone:"error",title:"候选验证未通过",detail:"请查看对话中的验收结果；可能是安装、运行失败或验证环境不可用。",preview:false};
     return {tone:"neutral",title:"待运行验证",detail:"导入完成，尚无本轮运行结果。",preview:false};

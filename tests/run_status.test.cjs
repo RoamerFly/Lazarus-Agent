@@ -55,6 +55,10 @@ test('repair launch without accepted artifact does not become green',()=>{
 });
 test('feature acceptance keeps launch and behavior verification distinct',()=>{
   const job={...base,action:'chat-feature',latest_feature_candidate:'id',feature_candidates:{id:{acceptance:{status:'behavior-verified'}}}};
+  assert.equal(result(job).tone,'error');
+  job.feature_candidates.id.independent_verified=false;
+  assert.equal(result(job).tone,'error');
+  job.feature_candidates.id.independent_verified=true;
   assert.equal(result(job).title,'功能验证通过');
   job.feature_candidates.id.acceptance.status='failed';assert.equal(result(job).tone,'error');
 });

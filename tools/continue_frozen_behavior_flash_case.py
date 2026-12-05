@@ -24,6 +24,7 @@ from run_open_feature_flash_case import (
     ADB, APKTOOL, EXE, JAVA, LAB, ROOT, SDK, TrialRelay, _steps,
     _trace_summaries, free_port, request, sha, stop_owned_emulator, wait_job,
 )
+from agent_acceptance import verified_for
 
 
 SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -41,6 +42,18 @@ FIELDS = {
 }
 SIGNING_MATERIAL = {"mode": "ignored-local-hash-sidecar",
                     "files": ["lab.p12", "lab.pass"]}
+
+
+def verified_download_sha(base: str, token: str, job: str, run_id: str,
+                          report: dict, candidate_sha: str) -> str | None:
+    """Check the independent report and fetch the workbench's gated bytes."""
+    if not verified_for(report, candidate_sha):
+        return None
+    contents = request(base, f"/api/jobs/{job}/feature-candidates/{run_id}/verified", token)
+    downloaded_sha = hashlib.sha256(contents).hexdigest()
+    if downloaded_sha != candidate_sha:
+        raise RuntimeError("Verified download differs from accepted candidate")
+    return downloaded_sha
 
 
 def _file(path: Path, expected: str) -> Path:
@@ -267,7 +280,8 @@ def preflight(feedback_path: Path, out: Path,
         raise ValueError("Previous receipt is not bound to its packaged EXE")
     checked_exe = Path(current_exe_path) if current_exe_path is not None else EXE
     _file(checked_exe, frozen["current_exe_sha256"])
-    if not ADB.is_file() or not APKTOOL.is_file() or not JAVA.is_dir() or not LAB.is_dir():
+    if (not ADB.is_file() or not APKTOOL.is_file() or not JAVA.is_dir() or
+            not LAB.parent.is_dir() or (LAB.exists() and not LAB.is_dir())):
         raise ValueError("Packaged tools or private Android lab are missing")
     job_dir = previous / "storage/data/jobs" / job
     job_inventory = _tree_inventory(job_dir)
@@ -394,6 +408,7 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path,
     key = key_file.read_text(encoding="utf-8-sig").strip()
     if not key:
         raise ValueError("Flash key file is empty")
+    LAB.mkdir(parents=True, exist_ok=True)
     # The copied job may contain earlier runs besides the named prior candidate.
     # Freeze every existing run before copying, so receipts only describe this trial.
     existing_run_ids = {entry.name for entry in
@@ -530,6 +545,8 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path,
                         raise RuntimeError("Acceptance differs from workbench state")
                     receipt.update(acceptance_sha256=sha(out / "acceptance.json"),
                                    acceptance_status=report.get("status"))
+                    receipt["verified_download_sha256"] = verified_download_sha(
+                        base, token, job, run_id, report, receipt["candidate_sha256"])
         receipt["traces"] = [row for row in _trace_summaries(out, job)
                              if row["run_id"] not in existing_run_ids]
     except (Exception, KeyboardInterrupt) as exc:
@@ -587,9 +604,8 @@ def _live(frozen: dict, metadata: dict, inputs: dict, out: Path, key_file: Path,
             cleanup["adb_error"] = type(exc).__name__
         receipt["cleanup"] = cleanup
         receipt["workbench_acceptance_passed"] = bool(
-            receipt.get("outcome") == "candidate" and
-            receipt.get("acceptance_status") == "behavior-verified" and
-            receipt.get("candidate_sha256") and not receipt.get("draft"))
+            receipt.get("candidate_sha256") and
+            receipt.get("verified_download_sha256") == receipt["candidate_sha256"])
         receipt["cleanup_ok"] = bool(cleanup.get("relay_closed") and
                                      cleanup.get("exe_cleared") and cleanup.get("adb_clear"))
         if TrialRelay.attempts > 5 or TrialRelay.tokens > 30_000:

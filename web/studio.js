@@ -241,7 +241,9 @@ function renderChat(busy){
   document.querySelector('[data-act="retry"]').disabled=busy||!(job?.pending_feedback||(config?.model&&job?.messages?.length));
   if(!job)return;
   el("arch").textContent=job.package.native_abis.join(" · ")||"通用字节码";
-  const signature=JSON.stringify([job.id,versions,messages,job.latest_feature_candidate]);
+  const latestFeature=job.feature_candidates?.[job.latest_feature_candidate];
+  const signature=JSON.stringify([job.id,versions,messages,job.latest_feature_candidate,
+    latestFeature?.draft,latestFeature?.independent_verified,latestFeature?.acceptance?.status]);
   if(signature===chatSignature)return;
   const same=el("feedbackVersion").dataset.job===job.id;
   const sameCount=Number(el("feedbackVersion").dataset.count)===versions.length;
@@ -251,7 +253,12 @@ function renderChat(busy){
   el("versions").replaceChildren();el("feedbackVersion").replaceChildren();
   el("feedbackVersion").dataset.job=job.id;
   if(job.latest_feature_candidate){
-    el("feedbackVersion").add(new Option(job.feature_candidates?.[job.latest_feature_candidate]?.draft?"最新草稿":"最新候选",""));
+    const latestVerified=latestFeature?.acceptance?.status==="behavior-verified"&&
+      latestFeature?.independent_verified===true;
+    const latestLabel=latestFeature?.draft
+      ? latestVerified?"最新草稿 · 已验收":"最新草稿"
+      : "最新候选";
+    el("feedbackVersion").add(new Option(latestLabel,""));
     el("feedbackVersion").add(new Option("原始 APK","original"));
   }else if(!versions.length){
     el("feedbackVersion").add(new Option("原始 APK",""));
@@ -284,10 +291,13 @@ function renderChat(busy){
       const link=document.createElement("a");
       const endpoint=m.feature_candidate_id?"/feature-candidates/":"/localized/";
       const filePath=path(endpoint+encodeURIComponent(m.feature_candidate_id||m.localization_id));
-      const acceptance=job.feature_candidates?.[m.feature_candidate_id]?.acceptance;
-      link.textContent=acceptance?.status==="behavior-verified"?"下载已验收 APK":job.feature_candidates?.[m.feature_candidate_id]?.draft?"下载草稿 APK":"下载候选 APK";
-      link.href=filePath+(acceptance?.status==="behavior-verified"?"/verified":"");
-      if(acceptance){
+      const feature=job.feature_candidates?.[m.feature_candidate_id];
+      const acceptance=feature?.acceptance;
+      const verified=acceptance?.status==="behavior-verified"&&
+        feature?.independent_verified===true;
+      link.textContent=verified?"下载已验收 APK":feature?.draft?"下载草稿 APK":"下载候选 APK";
+      link.href=filePath+(verified?"/verified":"");
+      if(acceptance&&Array.isArray(acceptance.rows)){
         const scope=document.createElement("div");
         scope.textContent=acceptance.rows.map(row=>{
           const c=row.candidate;

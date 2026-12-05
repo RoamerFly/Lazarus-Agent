@@ -26,6 +26,35 @@ def write(path: Path, value: object) -> Path:
 
 
 class FrozenBehaviorFeedbackTests(unittest.TestCase):
+    def test_verified_draft_uses_independent_steps_and_gated_download(self):
+        apk = b"signed draft"
+        candidate_sha = hashlib.sha256(apk).hexdigest()
+        step = {"action": "expect", "value": "Saved"}
+        report = {"status": "behavior-verified", "candidate_sha256": candidate_sha,
+                  "targets": [36], "steps": [step], "rows": [{
+                      "api": 36, "status": "behavior-verified", "candidate": {
+                          "device": {"installed_sha256": candidate_sha},
+                          "install": "passed", "launch": "passed", "function": "passed",
+                          "steps": [{**step, "status": "passed"}]}}]}
+        with patch.object(runner, "request", return_value=apk) as download:
+            self.assertEqual(runner.verified_download_sha(
+                "http://127.0.0.1", "token", "a" * 32, "b" * 32,
+                report, candidate_sha), candidate_sha)
+            self.assertTrue(download.call_args.args[1].endswith("/verified"))
+        for changed in ({**report, "steps": []},
+                        {**report, "candidate_sha256": "0" * 64},
+                        {**report, "rows": [{**report["rows"][0], "status": "failed"}]}):
+            with self.subTest(changed=changed), patch.object(runner, "request") as download:
+                self.assertIsNone(runner.verified_download_sha(
+                    "http://127.0.0.1", "token", "a" * 32, "b" * 32,
+                    changed, candidate_sha))
+                download.assert_not_called()
+        with patch.object(runner, "request", return_value=b"different bytes"):
+            with self.assertRaisesRegex(RuntimeError, "Verified download differs"):
+                runner.verified_download_sha(
+                    "http://127.0.0.1", "token", "a" * 32, "b" * 32,
+                    report, candidate_sha)
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -163,6 +192,15 @@ class FrozenBehaviorFeedbackTests(unittest.TestCase):
         self.assertEqual(body["task"]["steps"], self.steps)
         self.assertNotIn("signing_sha256", metadata)
         self.assertNotIn(digest(self.signing / "lab.pass"), json.dumps(metadata))
+
+    def test_preflight_allows_a_new_private_lab_without_creating_it(self):
+        lab = self.root / "lab"
+        lab.rmdir()
+        with patch.object(runner.subprocess, "run", side_effect=AssertionError("device touched")):
+            _, _, metadata, _ = runner.preflight(
+                self.feedback, self.root / "build/next", self.manifest)
+        self.assertEqual(metadata["next_source_sha256"], digest(self.candidate))
+        self.assertFalse(lab.exists())
 
     def test_copy_only_job_and_signer_and_verify_copies(self):
         _, _, metadata, inputs = runner.preflight(

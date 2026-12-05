@@ -254,6 +254,13 @@ def status(job:str):
                 save(folder,state)
         finally:
             operation.release()
+    # Older saved jobs lack this display flag. Derive it from the current
+    # strict report gate so the UI and /verified download agree.
+    from agent_acceptance import verified_for
+    for candidate in (state.get("feature_candidates") or {}).values():
+        if isinstance(candidate, dict):
+            candidate["independent_verified"] = verified_for(
+                candidate.get("acceptance"), candidate.get("sha256"))
     return state
 
 
@@ -405,7 +412,7 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
         from feature_agent import run as run_feature, resumable_trace
         from model_tools import ModelToolError
         from agent_device import AgentDevice
-        from agent_acceptance import verify
+        from agent_acceptance import verify, verified_for
 
         output = folder / "feature-candidates" / run_id / "candidate.apk"
         history = [{"role": m["role"], "text": m.get("text", "")[:1800]}
@@ -474,22 +481,31 @@ def run_chat_feature(folder, state, source, expected_hash, run_id, body, config,
             else:
                 state.pop("last_feature_draft", None)
             result["acceptance"] = acceptance
+            # A model may stop at its budget after producing a signed draft.
+            # Keep that agent state, while reporting independently verified
+            # device behavior according to the same gate as /verified downloads.
+            result["independent_verified"] = verified_for(acceptance, result["sha256"])
             state.setdefault("feature_candidates", {})[run_id] = result
             state["latest_feature_candidate"] = run_id
-            level = ("已保存签名草稿 APK，可下载复测或继续修复。" if signed_draft
+            level = ("指定步骤已通过独立验收，可下载已验收 APK。" if result["independent_verified"]
+                     else "已保存签名草稿 APK，可下载复测或继续修复。" if signed_draft
                      else "已回编并校验签名。")
-            if acceptance["status"] == "behavior-verified":
-                level += "全部所选系统的指定操作已通过独立验收。"
+            if result["independent_verified"] and signed_draft:
+                level += "Agent 尚未主动确认完成，可继续反馈修复。"
             elif acceptance["status"] == "launch-verified":
                 level += "全部所选系统已安装启动，尚未指定功能验收步骤。"
+            elif acceptance["status"] == "behavior-verified" and not result["independent_verified"]:
+                level += "验收报告未满足完整校验，请查看逐系统报告。"
             else:
-                level += "独立验收未全部通过，请查看逐系统报告。"
-            explanation = ("Agent 待核查说明" if signed_draft else
+                if not result["independent_verified"]:
+                    level += "独立验收未全部通过，请查看逐系统报告。"
+            explanation = ("Agent 续修说明" if signed_draft and result["independent_verified"] else
+                           "Agent 待核查说明" if signed_draft else
                            "自动收尾说明" if result.get("completion_mode") == "automatic-draft"
                            else "Agent 说明")
             add_message(state, "assistant", level + "\n\n" + explanation + "：\n" + result["summary"],
                         feature_candidate_id=run_id,
-                        tone="success" if acceptance["status"] == "behavior-verified" and not signed_draft else "warning")
+                        tone="success" if result["independent_verified"] else "warning")
         else:
             if resumable_trace(output.parent / "agent-trace.json", expected_hash):
                 state["last_feature_draft"] = run_id
@@ -542,7 +558,7 @@ def verified_feature_candidate(job: str, run_id: str):
     candidate = state.get("feature_candidates", {}).get(run_id)
     if not re.fullmatch("[a-f0-9]{32}", run_id) or not candidate:
         raise HTTPException(404, "功能修改候选不存在")
-    if not verified_for(candidate.get("acceptance"), candidate["sha256"]):
+    if not verified_for(candidate.get("acceptance"), candidate.get("sha256")):
         raise HTTPException(409, "该候选尚未通过全部目标的功能验收")
     path = folder / "feature-candidates" / run_id / "candidate.apk"
     if not path.is_file() or digest_file(path) != candidate["sha256"]:

@@ -27,7 +27,9 @@ from tools.verify_exe_agent_stub import ADB, EXE, free_port, request, sha, stop_
 from tools.verify_exe_sensor_persistence_flash import FlashRelay
 
 
-LAB = ROOT / "build/f01-r9-sensor-workbench/storage/runtimes/android-lab"
+# Keep trial AVD state separate from older run directories, which may be
+# archived after their receipts are frozen.
+LAB = ROOT / "build/f01-private-lab"
 SDK = ROOT / "dist/env/android-sdk"
 JAVA = ROOT / "dist/env/jre"
 APKTOOL = ROOT / "dist/env/apktool/apktool_2.12.1.jar"
@@ -133,7 +135,9 @@ def preflight(case_path: Path, out: Path, expected_exe: str | None,
         raise ValueError("Case source_sha256 must be a SHA-256 digest")
     if sha(source) != case["source_sha256"]:
         raise ValueError("Frozen APK hash changed")
-    if not EXE.is_file() or not ADB.is_file() or not JAVA.is_dir() or not APKTOOL.is_file() or not LAB.is_dir():
+    if (not EXE.is_file() or not ADB.is_file() or not JAVA.is_dir() or
+            not APKTOOL.is_file() or not LAB.parent.is_dir() or
+            (LAB.exists() and not LAB.is_dir())):
         raise RuntimeError("Packaged EXE, Android tools, Java, Apktool, or private lab is missing")
     exe_digest = sha(EXE)
     if expected_exe is not None:
@@ -229,6 +233,7 @@ def main() -> int:
     key = args.key_file.read_text(encoding="utf-8-sig").strip()
     if not key:
         raise ValueError("Flash key file is empty")
+    LAB.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True)
     (out / "temp").mkdir()
     TrialRelay.key = key

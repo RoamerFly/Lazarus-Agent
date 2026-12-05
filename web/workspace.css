@@ -1,6 +1,12 @@
 /* Desktop workspace: two persistent surfaces, with advanced tools in large dialogs. */
 .preview-options, .chat-tools { display:flex; flex-wrap:wrap; gap:8px; }
 .preview-options button, .chat-tools button { min-height:36px; padding:6px 10px; font-size:13px; }
+.advanced-tools { position:relative; margin-left:auto; }
+.advanced-tools summary { display:flex; align-items:center; min-height:36px; padding:6px 10px; border:1px solid #adcdca; border-radius:9px; background:#fbfffe; color:#176862; font-size:13px; font-weight:400; list-style:none; }
+.advanced-tools summary::-webkit-details-marker { display:none; }
+.advanced-tools summary:hover { background:#dbf3ed; }
+.advanced-tools-menu { position:absolute; right:0; bottom:calc(100% + 6px); z-index:2; min-width:max-content; padding:6px; border:1px solid #adcdca; border-radius:11px; background:#fbfffe; box-shadow:0 10px 28px #113d4326; }
+.advanced-tools-menu button { width:100%; text-align:left; }
 .modal-header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding-bottom:18px; border-bottom:1px solid #d4e7e3; flex-shrink:0; }
 .modal-content { padding-top:18px; min-height:0; overflow:auto; scrollbar-width:none; }
 .modal-section { margin:0!important; }

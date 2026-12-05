@@ -1,5 +1,6 @@
 import base64
 from contextlib import nullcontext
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -423,6 +424,83 @@ class RuntimeFeedbackTests(unittest.TestCase):
                 time.sleep(.01)
             self.assertEqual(calls[1], (folder / "original.apk", "hash",
                 folder / "feature-candidates" / draft / "agent-trace.json"))
+
+    def test_verified_signed_draft_keeps_resume_state_and_uses_verified_download(self):
+        from fastapi.testclient import TestClient
+        import workbench
+
+        apk = b"signed-draft"
+        candidate_hash = hashlib.sha256(apk).hexdigest()
+        step = {"action": "expect", "value": "Saved"}
+        proof = {"status": "behavior-verified", "candidate_sha256": candidate_hash,
+                 "targets": [36], "steps": [step], "rows": [{
+                     "api": 36, "status": "behavior-verified", "candidate": {
+                         "device": {"installed_sha256": candidate_hash},
+                         "install": "passed", "launch": "passed", "function": "passed",
+                         "steps": [{**step, "status": "passed"}]}}]}
+
+        def agent(_source, output, _tools, _api, expected_hash, _request,
+                  _config, _progress, **_kwargs):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(apk)
+            (output.parent / "agent-trace.json").write_text(json.dumps({
+                "source_sha256": expected_hash, "changes": [],
+                "tools": [{"tool": "read_text", "ok": True,
+                           "arguments": {"path": "smali/example/Screen.smali"},
+                           "result": {"content": "method"}}],
+            }), encoding="utf-8")
+            return {"outcome": "needs_input", "draft": True,
+                    "summary": "模型预算结束，仍可继续调整", "sha256": candidate_hash,
+                    "source_sha256": expected_hash, "api": 36}
+
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(workbench, "STORAGE", Path(temporary)), \
+                patch("model_settings.get_config", return_value=CONFIG), \
+                patch("feature_agent.run", side_effect=agent), \
+                patch("agent_acceptance.verify", return_value=proof), \
+                patch("diagnose.manifest_changes", return_value=[]), \
+                patch.object(workbench, "signing_fingerprints", return_value=[]), \
+                patch.object(workbench, "ready", return_value=False):
+            job = "f" * 32
+            folder = Path(temporary) / job
+            folder.mkdir()
+            (folder / "original.apk").write_bytes(b"original")
+            workbench.save(folder, {"id": job, "api": 36, "status": "ready",
+                                   "events": [], "tests": [],
+                                   "package": {"package": "sample.app", "sha256": "hash"}})
+            client = TestClient(workbench.app,
+                                base_url=f"http://127.0.0.1:{workbench.PORT}")
+            route = "/api/jobs/" + job
+            self.assertEqual(client.post(route + "/message", json={
+                "kind": "issue", "text": "记住保存状态",
+                "use_configured_model": True},
+                headers={"x-reviver-token": workbench.TOKEN}).status_code, 200)
+            for _ in range(100):
+                state = client.get(route).json()
+                if state["status"] != "running":
+                    break
+                time.sleep(.01)
+            run_id = state["latest_feature_candidate"]
+            candidate = state["feature_candidates"][run_id]
+            self.assertEqual(candidate["outcome"], "needs_input")
+            self.assertTrue(candidate["draft"])
+            self.assertTrue(candidate["independent_verified"])
+            self.assertEqual(state["last_feature_draft"], run_id)
+            self.assertEqual(state["messages"][-1]["tone"], "success")
+            self.assertIn("指定步骤已通过独立验收", state["messages"][-1]["text"])
+            self.assertEqual(client.get(route + "/feature-candidates/" + run_id +
+                                        "/verified").content, apk)
+            legacy = workbench.read(folder)
+            legacy["feature_candidates"][run_id].pop("independent_verified")
+            workbench.save(folder, legacy)
+            self.assertTrue(client.get(route).json()["feature_candidates"][run_id]
+                            ["independent_verified"])
+            legacy["feature_candidates"][run_id]["acceptance"] = {"status": "behavior-verified"}
+            workbench.save(folder, legacy)
+            self.assertFalse(client.get(route).json()["feature_candidates"][run_id]
+                             ["independent_verified"])
+            self.assertEqual(client.get(route + "/feature-candidates/" + run_id +
+                                        "/verified").status_code, 409)
 
     def test_signed_draft_based_on_prior_candidate_resumes_from_that_candidate(self):
         from fastapi.testclient import TestClient

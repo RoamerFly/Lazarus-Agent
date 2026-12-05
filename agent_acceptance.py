@@ -292,14 +292,19 @@ def verify(source, source_hash, candidate, candidate_hash, targets, steps, make_
 
 
 def verified_for(report, sha256):
-    if not report or report.get("status") != "behavior-verified" or report.get("candidate_sha256") != sha256:
+    if (not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256) or
+            not isinstance(report, dict) or report.get("status") != "behavior-verified" or
+            report.get("candidate_sha256") != sha256):
         return False
-    targets, rows, steps = report["targets"], report["rows"], report["steps"]
-    return bool(steps and targets and len(targets) == len(rows)) and all(
-        row["api"] == api and row["status"] == "behavior-verified" and
-        row["candidate"]["device"]["installed_sha256"] == sha256 and
-        row["candidate"]["install"] == row["candidate"]["launch"] == row["candidate"]["function"] == "passed" and
-        len(row["candidate"]["steps"]) == len(steps) and
-        all(entry["status"] == "passed" and all(entry.get(key) == value for key, value in step.items())
-            for entry, step in zip(row["candidate"]["steps"], steps))
-        for api, row in zip(targets, rows))
+    try:
+        targets, rows, steps = report["targets"], report["rows"], report["steps"]
+        return bool(steps and targets and len(targets) == len(rows)) and all(
+            row["api"] == api and row["status"] == "behavior-verified" and
+            row["candidate"]["device"]["installed_sha256"] == sha256 and
+            row["candidate"]["install"] == row["candidate"]["launch"] == row["candidate"]["function"] == "passed" and
+            len(row["candidate"]["steps"]) == len(steps) and
+            all(entry["status"] == "passed" and all(entry.get(key) == value for key, value in step.items())
+                for entry, step in zip(row["candidate"]["steps"], steps))
+            for api, row in zip(targets, rows))
+    except (KeyError, TypeError, AttributeError):
+        return False
